@@ -108,6 +108,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("红旗", fragment)
         self.assertIn("排序权重的依据", fragment)      # 每个因子为什么计分要摆出来
 
+    def test_notebook_fragment_carries_no_title_tag(self):
+        # 导出按钮的脚本要给导出文件拼一个标题，但字面标题标签不能跟着脚本进
+        # 线上页面（汇总页源码里曾因此出现第二个标题，文档标题应只有
+        # save_document 写的那一个「小资金研究台 · 观察池信息流」）
+        fragment = notebook_fragment([self._full_card()])
+        self.assertNotIn("<title>", fragment)
+        self.assertNotIn("</title", fragment)
+
     def test_down_market_turns_list_into_watchlist(self):
         # _full_card 的市场状态是「下行」：清单降级为观察名单，不出持仓候选
         fragment = notebook_fragment([self._full_card()])

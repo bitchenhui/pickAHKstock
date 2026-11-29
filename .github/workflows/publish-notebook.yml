@@ -10,6 +10,9 @@ name: 发布研究汇总页
 # - 提交卡片那一步排在发布前面，它失败不能挡住发布（continue-on-error）；
 #   最后一步发现卡片数据没提交回仓库、或 health 发现过期缺失，才让运行标红。
 #   以前数据面失败只淹没在日志里，页面照常发布。
+# - deploy-pages 偶发在 GitHub 侧取 artifact 元数据失败（11-25/11-26 两次事故，
+#   upload 本来是成功的）：失败不再挡住缓存保存与收尾检查，等 60 秒重试一次，
+#   两次都失败才由收尾检查把运行标红。
 on:
   schedule:
     - cron: "0 0 * * 1-5"
@@ -30,7 +33,7 @@ jobs:
     timeout-minutes: 75
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     env:
       PYTHONPYCACHEPREFIX: /tmp/pycache
       PICKAHK_STAKE_CNY: ${{ vars.PICKAHK_STAKE_CNY }}
@@ -40,6 +43,13 @@ jobs:
       LLM_PROTOCOL: ${{ secrets.LLM_PROTOCOL }}
     steps:
       - uses: actions/checkout@v4
+
+      # 2026-11-24 事故：手动触发（workflow_dispatch）与定时运行重叠时，后跑的那次
+      # 是从触发时刻的旧 ref 出发的，数据面跑了一个多小时，要提交时才发现 master
+      # 已被先跑的那次推进，rebase 撞上 cards/*.json 的内容冲突。开工前先快进到
+      # 最新 master，把这个窗口缩小到运行期间（提交步骤自带冲突重试兜底）。
+      - name: 开工前先快进到最新 master
+        run: git pull --ff-only origin master
 
       - uses: actions/setup-python@v5
         with:
@@ -127,13 +137,63 @@ jobs:
           fi
           git commit -m "CI 每日刷新：数据面、AI 判断与对辩、今日清单（自动）"
           # 本地在运行期间推了提交时 rebase 重放；仍失败就放弃，页面照常发布
-          git pull --rebase origin master && git push
+          if git pull --rebase origin master; then
+            git push
+            exit 0
+          fi
+          # 2026-11-24 事故（run 45362116201）：dispatch 的运行与定时运行重叠，
+          # 先跑完的那次先推了 master，这次 rebase 在 cards/*.json 上撞出内容冲突
+          # （CONFLICT (content): Merge conflict in cards/A_603991.json 等 5 个文件），
+          # 树停在半个 rebase 的状态，收尾检查才发现卡片没提交回去。重试一次：
+          # abort 掉 rebase，分支对齐新的 origin/master，再用本次重新生成的数据
+          # 文件重做一次 add + commit（数据是刚重写的，第二次应能干净落上去；
+          # 覆盖式拷回保住重叠运行新建的卡片）。仍推不上去就保持树干净、留着
+          # 本地提交，由收尾检查发现「本地领先远端」再把运行标红。
+          echo "!! rebase 撞上冲突：abort 后对齐最新 master，重试一次提交"
+          git rebase --abort || true
+          tmp=$(mktemp -d)
+          cp -a cards "$tmp/"
+          if [ -f evolution_state.json ]; then cp -a evolution_state.json "$tmp/"; fi
+          git fetch origin
+          git reset --hard origin/master
+          cp -a "$tmp/cards/." cards/
+          if [ -f "$tmp/evolution_state.json" ]; then
+            cp -a "$tmp/evolution_state.json" .
+            git add evolution_state.json
+          fi
+          git add cards/
+          if git diff --cached --quiet; then
+            echo "重试后卡片无变化，跳过提交"
+            exit 0
+          fi
+          git commit -m "CI 每日刷新：数据面、AI 判断与对辩、今日清单（自动）"
+          if ! git push; then
+            echo "!! 重试后仍没能推回 master：本地提交领先远端，收尾检查会把运行标红"
+            exit 1
+          fi
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: cards/notes
 
+      # 2026-11-25 / 11-26 事故（run 45570355658、45776299674）：upload 明明成功，
+      # deploy-pages 却在 GitHub 侧取 artifact 元数据时偶发失败（“Fetching
+      # artifact metadata failed”，githubstatus.com 报 Pages/Actions 异常）。以前
+      # 没有重试，当天直接标红：Pages 挂着前一天的页面，后面的缓存保存和收尾
+      # 检查还被整个跳过，当天抓的 120 天港股公告缓存也白丢。现在 deploy 失败
+      # 不再挡住后续步骤（continue-on-error），等 60 秒重试一次；两次都失败
+      # 才由最后的收尾检查把运行标红。
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: deploy 瞬时失败后等 60 秒再重试
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
+        continue-on-error: true
         uses: actions/deploy-pages@v4
 
       - name: 数据接口缓存（存回，放在 health 之前）
@@ -142,11 +202,21 @@ jobs:
           path: ~/.cache/pickahkstock
           key: pickahk-cache-${{ github.run_id }}
 
-      - name: 收尾检查（卡片数据没提交回仓库、或数据过期缺失，就让这次运行显示为失败）
+      - name: 收尾检查（页面两次都没部署上、卡片没提交或没推回仓库、或数据过期缺失，就让这次运行显示为失败）
         run: |
+          if [ "${{ steps.deploy.outcome }}" = "failure" ] && [ "${{ steps.deploy_retry.outcome }}" != "success" ]; then
+            echo "!! 页面两次部署尝试都失败（GitHub Pages 侧瞬时故障），当天的页面没有更新"
+            exit 1
+          fi
           if [ -n "$(git status --porcelain -- cards/ evolution_state.json)" ]; then
             echo "!! 刷新后的卡片数据没有提交回仓库（见「提交刷新后的卡片」那一步的日志）"
             git status --short -- cards/ evolution_state.json | head -20
+            exit 1
+          fi
+          # 提交成功但没能推上去（重试又被抢推）时树是干净的，用「本地领先远端」来发现
+          git fetch origin
+          if [ "$(git rev-list --count origin/master..HEAD)" -gt 0 ]; then
+            echo "!! 卡片的提交没能推回 origin/master（见「提交刷新后的卡片」那一步的 !! 行）"
             exit 1
           fi
           python -m research.cli health

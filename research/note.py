@@ -1047,8 +1047,11 @@ _JS = """
     var view = root.querySelector(".view-xhs");
     var style = root.querySelector("style") ? root.querySelector("style").outerHTML : "";
     var doc = "<!doctype html>\\n<html lang=\\"zh-CN\\">\\n<head>\\n<meta charset=\\"utf-8\\">"
-      + "<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">"
-      + "<title>小红书笔记导出</title>"
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+      // 这段脚本会原样进到线上页面里，不能拼出字面的标题标签（否则页面源码里
+      // 会多出第二个标题，文档标题应只有 save_document 写的那一个）；导出文件
+      // 自己的标题用拆开的字符串拼出来。
+      + "<t" + "itle>小红书笔记导出</t" + "itle>"
       + "<style>body{margin:0;padding:16px 10px;background:#f5f5f7;}</style>\\n</head>\\n<body>\\n"
       + "<div id=\\"xhs-root\\" data-view=\\"xhs\\">" + style
       + '<div class="view-xhs" style="display:block">' + view.innerHTML + "</div></div>"
