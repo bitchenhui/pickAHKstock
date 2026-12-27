@@ -7,16 +7,19 @@ name: 发布研究汇总页
 # - GitHub 的定时触发会晚点（实测北京时间 13:30–15:15 才开跑），不是准点 08:00。
 #   需要盘中提醒的哨兵在用户本机用 launchd 跑，不靠这里的 schedule。
 # - 外部接口对海外 IP 可能限流或超时：各面独立成败，deep-dive 每一面成功就落盘。
-# - 提交卡片那一步排在发布前面，它失败不能挡住发布（continue-on-error）；
-#   最后一步发现卡片数据没提交回仓库、或 health 发现过期缺失，才让运行标红。
-#   以前数据面失败只淹没在日志里，页面照常发布。
+# - 页面仅从无并发冲突且已提交的版本发布。
 # - deploy-pages 偶发在 GitHub 侧取 artifact 元数据失败（11-25/11-26 两次事故，
 #   upload 本来是成功的）：失败不再挡住缓存保存与收尾检查，等 60 秒重试一次，
 #   两次都失败才由收尾检查把运行标红。
 on:
   schedule:
     - cron: "0 0 * * 1-5"
-  workflow_dispatch:           # 手动触发：Actions 页面 → Run workflow
+  workflow_dispatch:
+    inputs:
+      render_only:
+        description: 使用已提交的数据重新发布页面，跳过外部数据刷新
+        type: boolean
+        default: false
 
 permissions:
   contents: write              # 刷新后的卡片要提交回仓库（数据保鲜）
@@ -25,7 +28,7 @@ permissions:
 
 concurrency:
   group: publish-notebook
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -35,6 +38,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     env:
+      TZ: Asia/Shanghai
       PYTHONPYCACHEPREFIX: /tmp/pycache
       PICKAHK_STAKE_CNY: ${{ vars.PICKAHK_STAKE_CNY }}
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
@@ -44,12 +48,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 2026-11-24 事故：手动触发（workflow_dispatch）与定时运行重叠时，后跑的那次
-      # 是从触发时刻的旧 ref 出发的，数据面跑了一个多小时，要提交时才发现 master
-      # 已被先跑的那次推进，rebase 撞上 cards/*.json 的内容冲突。开工前先快进到
-      # 最新 master，把这个窗口缩小到运行期间（提交步骤自带冲突重试兜底）。
-      - name: 开工前先快进到最新 master
-        run: git pull --ff-only origin master
+      - name: 核对发布分支
+        run: |
+          test "$GITHUB_REF" = refs/heads/master
+          git fetch origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
 
       - uses: actions/setup-python@v5
         with:
@@ -63,6 +66,7 @@ jobs:
       # 成功才保存，而最后一步 health 一失败（比如某个数据源当天挂了），当天抓到的
       # 120 天港股公告缓存就全丢，第二天又得从头抓、更容易超时。
       - name: 数据接口缓存（取出）
+        if: inputs.render_only != true
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/pickahkstock
@@ -73,11 +77,14 @@ jobs:
         run: python -m unittest discover -s tests
 
       - name: 发现新候选并立项（先建卡，本次运行就会补数据）
+        if: inputs.render_only != true
         run: |
-          timeout 1500 python -m research.cli discover-new --a-limit 2 --hk-limit 1 || \
-            echo "!! 发现新候选超时或失败，不影响已有卡片的刷新"
+          for market in A HK; do
+            timeout 750 python -m research.cli discover-new --market "$market" --a-limit 2 --hk-limit 1 || touch /tmp/intake_failed
+          done
 
       - name: 刷新全部卡片（每一面成功即落盘）
+        if: inputs.render_only != true
         run: |
           for f in cards/A_*.json cards/HK_*.json; do
             [ -e "$f" ] || continue
@@ -93,6 +100,7 @@ jobs:
           done
 
       - name: AI 补判断
+        if: inputs.render_only != true
         run: |
           timeout 900 python -m research.cli auto-judge || echo "!! auto-judge 超时或失败"
 
@@ -101,11 +109,13 @@ jobs:
       # "verdict"：行业共振那一段也有一个同名的 verdict 字段，grep 会把它当成对辩，
       # 于是每张卡都被当成「已有对辩」而跳过（2026-11-24 之前一直如此）。
       - name: 多空对辩（缺的补、过期的重跑）
+        if: inputs.render_only != true
         run: |
           timeout 1500 python -m research.cli debate --budget-minutes 20 || \
             echo "!! 有卡片的对辩没跑成，见上面的 ✗ 行"
 
       - name: 记录今日清单并做到期归因
+        if: inputs.render_only != true
         run: |
           timeout 600 python -m research.cli evolve || echo "!! evolve 超时或失败"
 
@@ -116,65 +126,28 @@ jobs:
             base=$(basename "$f" .json)
             market=${base%%_*}
             code=${base#*_}
-            python -m research.cli note "$market" "$code" || echo "!! 笔记生成失败 $market $code"
+            python -m research.cli note "$market" "$code"
           done
           python -m research.cli notebook
 
-      # 这一步排在发布前面，所以它失败不能把发布一起带掉：第一次带着新流程跑，
-      # git add 一个还不存在的 evolution_state.json 就报错退出，页面当天没更新。
-      # 现在这一步失败照常发布；最后一步发现还有没提交的卡片数据，再让运行标红。
-      - name: 提交刷新后的卡片（失败不挡发布）
-        continue-on-error: true
+      - name: 核查页面并提交刷新结果
         run: |
+          python scripts/check_pages.py
           git config user.name "research-bot"
           git config user.email "actions@github.com"
           git add cards/
-          # 权重状态文件只在调整过权重之后才有，没有就不加（git add 不存在的路径会报错）
-          if [ -f evolution_state.json ]; then git add evolution_state.json; fi
-          if git diff --cached --quiet; then
-            echo "卡片无变化，跳过提交"
-            exit 0
+          if ! git diff --cached --quiet; then
+            git commit -m "CI 刷新研究档案与页面"
+            git push origin HEAD:master
           fi
-          git commit -m "CI 每日刷新：数据面、AI 判断与对辩、今日清单（自动）"
-          # 本地在运行期间推了提交时 rebase 重放；仍失败就放弃，页面照常发布
-          if git pull --rebase origin master; then
-            git push
-            exit 0
-          fi
-          # 2026-11-24 事故（run 45362116201）：dispatch 的运行与定时运行重叠，
-          # 先跑完的那次先推了 master，这次 rebase 在 cards/*.json 上撞出内容冲突
-          # （CONFLICT (content): Merge conflict in cards/A_603991.json 等 5 个文件），
-          # 树停在半个 rebase 的状态，收尾检查才发现卡片没提交回去。重试一次：
-          # abort 掉 rebase，分支对齐新的 origin/master，再用本次重新生成的数据
-          # 文件重做一次 add + commit（数据是刚重写的，第二次应能干净落上去；
-          # 覆盖式拷回保住重叠运行新建的卡片）。仍推不上去就保持树干净、留着
-          # 本地提交，由收尾检查发现「本地领先远端」再把运行标红。
-          echo "!! rebase 撞上冲突：abort 后对齐最新 master，重试一次提交"
-          git rebase --abort || true
-          tmp=$(mktemp -d)
-          cp -a cards "$tmp/"
-          if [ -f evolution_state.json ]; then cp -a evolution_state.json "$tmp/"; fi
-          git fetch origin
-          git reset --hard origin/master
-          cp -a "$tmp/cards/." cards/
-          if [ -f "$tmp/evolution_state.json" ]; then
-            cp -a "$tmp/evolution_state.json" .
-            git add evolution_state.json
-          fi
-          git add cards/
-          if git diff --cached --quiet; then
-            echo "重试后卡片无变化，跳过提交"
-            exit 0
-          fi
-          git commit -m "CI 每日刷新：数据面、AI 判断与对辩、今日清单（自动）"
-          if ! git push; then
-            echo "!! 重试后仍没能推回 master：本地提交领先远端，收尾检查会把运行标红"
-            exit 1
-          fi
+          git fetch origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
+          cp -R cards/notes "$RUNNER_TEMP/site"
+          git rev-parse HEAD > "$RUNNER_TEMP/site/version.txt"
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: cards/notes
+          path: ${{ runner.temp }}/site
 
       # 2026-11-25 / 11-26 事故（run 45570355658、45776299674）：upload 明明成功，
       # deploy-pages 却在 GitHub 侧取 artifact 元数据时偶发失败（“Fetching
@@ -197,6 +170,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
       - name: 数据接口缓存（存回，放在 health 之前）
+        if: inputs.render_only != true
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/pickahkstock
@@ -219,4 +193,7 @@ jobs:
             echo "!! 卡片的提交没能推回 origin/master（见「提交刷新后的卡片」那一步的 !! 行）"
             exit 1
           fi
-          python -m research.cli health
+          if [ "${{ inputs.render_only }}" != "true" ]; then
+            test ! -f /tmp/intake_failed
+            python -m research.cli health
+          fi
