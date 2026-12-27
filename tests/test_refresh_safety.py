@@ -143,3 +143,30 @@ class RefreshSafetyTests(unittest.TestCase):
                 llm.request_timeout()
         finally:
             llm.deadline.reset(token)
+
+    def test_fallback_replaces_whole_series_and_stops_after_failures(self):
+        from research.odds import recover_screen_prices
+        typed = [dict(SECURITY_CODE=str(i), NOTICE_DATE="2026-09-20") for i in range(6)]
+        prices = {str(i): [] for i in range(6)}
+        prices["0"] = [{"day": "2026-09-01", "close": 99}]
+        replacement = [{"day": "2026-09-19", "close": 1}, {"day": "2026-09-20", "close": 2}]
+        with patch.object(execution, "_sina_adjusted", side_effect=[
+                replacement, [], TimeoutError(), []]) as fetch:
+            self.assertEqual(recover_screen_prices(prices, typed, date.today(), date.today()), ["0"])
+            self.assertEqual(fetch.call_count, 4)
+            self.assertEqual(prices["0"], replacement)
+
+    def test_filtered_caps_do_not_mask_required_prices_missing(self):
+        from types import SimpleNamespace
+        import json
+        rows = [SimpleNamespace(code=code, cap_at=None) for code in ("1", "2")]
+        data = dict(evaluated=rows, hits=[], prefiltered=["2"],
+                    snapshots={x.code: SimpleNamespace(market_cap=1) for x in rows})
+        args = argparse.Namespace(market="A", period="2026-09-30", max_cards=1, a_limit=1)
+        with patch.object(cli, "CARD_DIR", self.root), patch.object(cli, "_load_all_cards", return_value=[]), \
+                patch.object(cli, "_odds_screen", return_value=data), patch("sys.stdout"):
+            self.assertEqual(cli.cmd_discover_new(args), 1)
+        scan = json.loads(next(self.root.rglob("*.json")).read_text())
+        self.assertEqual(scan["status"], "部分失败")
+        self.assertEqual(scan["batches"][0]["missing"][0]["code"], "2")
+        self.assertEqual(scan["batches"][0]["rejected"]["当前市值预筛未通过"], 1)

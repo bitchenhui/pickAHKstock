@@ -46,7 +46,27 @@ def scan(market, args, cards, root, screen, discover):
                               odds.DEFAULT_RUNUP_MAX, odds.DEFAULT_TARGET_PE)
                 summary = pool_summary(period) if "rows" in data else {}
                 batch.update(summary, primary=len(data.get("rows", [])), typed=len(data.get("typed", [])))
-                batch["rejected"] = dict(Counter(h.failed[0] for h in data.get("evaluated", []) if h.failed))
+                selected = set(data.get("prefiltered", []))
+                evaluated = data.get("evaluated", [])
+                snapshots = data.get("snapshots", {})
+                missing = [h.code for h in evaluated if h.code not in snapshots
+                           or not getattr(snapshots[h.code], "market_cap", None)
+                           or (h.code in selected and (h.cap_at is None or h.code in data.get("uncovered", [])))]
+                rejected = Counter()
+                for h in evaluated:
+                    if h.code in missing:
+                        rejected["快照或公告日价格缺失"] += 1
+                    elif h.code not in selected:
+                        rejected["当前市值预筛未通过"] += 1
+                    elif h.failed:
+                        rejected[h.failed[0]] += 1
+                    elif h.short_lookback:
+                        rejected["回看不足 250 个交易日"] += 1
+                batch.update(rejected=dict(rejected), price_required=len(selected),
+                             missing=[dict(code=c, reason="快照或公告日价格缺失") for c in missing],
+                             sina_recovered=data.get("sina_recovered", []))
+                if missing:
+                    errors.append(f"{period} 快照或公告日价格缺失 {len(missing)} 条")
                 if summary and (not 99 <= (summary.get("coverage_pct") or 0) <= 100
                                 or len(data.get("rows", [])) == 0):
                     errors.append(period + " 预告覆盖异常")
@@ -65,6 +85,8 @@ def scan(market, args, cards, root, screen, discover):
                            cap=getattr(snap, "market_cap", None), turnover=getattr(snap, "turnover", None),
                            quote=getattr(snap, "as_of", ""), runup=getattr(h, "runup", None),
                            reason="待复核")
+                if market == "A" and code in batch["sina_recovered"]:
+                    row["price_source"] = "新浪前复权日线"
                 rows.append(row)
                 if code in seen:
                     row["reason"] = "重复"

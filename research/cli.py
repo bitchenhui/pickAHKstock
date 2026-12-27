@@ -619,12 +619,18 @@ def _odds_screen(period: str, cap_min: float, cap_max: float, runup_max: float,
     if prefiltered:
         prefetch_prices(prefiltered, start, end)
     prices_map = {code: load_prices(code, start, end) for code in prefiltered}
+    from .odds import recover_screen_prices
+    recovered = recover_screen_prices(prices_map, typed, start, min(end, _date.today()))
     evaluated = evaluate(typed, snapshots, prices_map, cap_min=cap_min,
                                     cap_max=cap_max, runup_max=runup_max,
                                     target_pe=target_pe)
-    hits = [hit for hit in evaluated if hit.passes]
+    uncovered = [hit.code for hit in evaluated if hit.code in prices_map and
+                 (not prices_map[hit.code] or not hit.notice or
+                  not prices_map[hit.code][0]["day"] < hit.notice <= prices_map[hit.code][-1]["day"])]
+    hits = [hit for hit in evaluated if hit.passes and not hit.short_lookback]
     return {"rows": rows, "typed": typed, "snapshots": snapshots,
-            "prefiltered": prefiltered, "hits": hits, "evaluated": evaluated}
+            "prefiltered": prefiltered, "hits": hits, "evaluated": evaluated,
+            "sina_recovered": recovered, "uncovered": uncovered}
 
 
 def cmd_odds(args: argparse.Namespace) -> int:

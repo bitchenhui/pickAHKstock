@@ -879,6 +879,9 @@ def _review_panel(cards):
             parts.append("<p>" + _esc(" · ".join(str(row[k]) for k in
                          ("code", "name", "notice", "event", "reason"))) + "</p>")
         for batch in scan["batches"]:
+            if batch.get("price_required"):
+                parts.append("<p>" + _esc(f"{batch['period']} · 需取价 {batch['price_required']} 家"
+                             f" · 新浪前复权补齐 {len(batch.get('sina_recovered', []))} 家") + "</p>")
             for item in batch.get("missing", []):
                 parts.append("<p>" + _esc(item["code"] + " " + item["reason"]) + "</p>")
             for why, n in batch.get("rejected", {}).items():

@@ -94,10 +94,10 @@ def liquidity_gate(avg_turnover: float | None, stake: float | None) -> dict:
 
 
 @lru_cache(maxsize=64)
-def _sina_adjusted(code, today):
+def _sina_adjusted(code, today, start=None):
     import akshare as ak
     symbol = ("sh" if code.startswith("6") else "sz") + code
-    frame = ak.stock_zh_a_daily(symbol=symbol, start_date=(today - timedelta(days=180)).strftime("%Y%m%d"),
+    frame = ak.stock_zh_a_daily(symbol=symbol, start_date=(start or today - timedelta(days=180)).strftime("%Y%m%d"),
                                 end_date=today.strftime("%Y%m%d"), adjust="qfq")
     return sorted([{"day": str(r["date"])[:10], "close": float(r["close"])}
                    for r in frame.to_dict("records")], key=lambda b: b["day"])

@@ -378,3 +378,42 @@ def prefilter_cap(snapshots: dict[str, Snapshot], codes: list[str],
         if snapshot and snapshot.market_cap and lo <= snapshot.market_cap <= hi:
             out.append(code)
     return out
+
+
+def recover_screen_prices(prices, typed, start, end):
+    """仅在发现层替换缺失区间，不跨复权基点拼接，也不写入回测缓存。"""
+    from time import monotonic
+    from math import isfinite
+    from .execution import _sina_adjusted
+
+    notices = {str(r["SECURITY_CODE"]).strip(): str(r["NOTICE_DATE"])[:10] for r in typed
+               if r.get("SECURITY_CODE") and r.get("NOTICE_DATE")}
+    missing = [code for code, bars in prices.items() if code in notices and
+               (not bars or not bars[0]["day"] < notices[code] <= bars[-1]["day"])]
+
+    def fetch(code):
+        try:
+            bars = _sina_adjusted(code, end, start)
+            if (bars and bars[0]["day"] < notices[code] <= bars[-1]["day"]
+                    and len({b["day"] for b in bars}) == len(bars)
+                    and all(isfinite(b["close"]) and b["close"] > 0 for b in bars)):
+                return bars
+        except Exception:
+            return []
+        return []
+
+    recovered = []
+    # 新浪解码依赖的 JS 引擎不能并发初始化。连续失败时留出下一报告期的预算。
+    end_time = monotonic() + 120
+    failures = 0
+    for code in missing:
+        if failures >= 3 or monotonic() >= end_time:
+            break
+        bars = fetch(code)
+        if bars:
+            prices[code] = bars
+            recovered.append(code)
+            failures = 0
+        else:
+            failures += 1
+    return recovered
