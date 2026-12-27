@@ -201,6 +201,13 @@ def score_card(card: Card, weights: dict[str, float] | None = None) -> Shortlist
                           plain=_plain_reason(factors))
 
 
+def debate_warning(card):
+    review = (card.market_context or {}).get("debate_review") or {}
+    if review.get("as_of") and review["as_of"] == (card.debate or {}).get("as_of"):
+        return "对辩引用冲突，仅供观察。" + review["reason"]
+    return ""
+
+
 def review_reasons(card):
     """保留原始论点，风险命中只提示人工复核。"""
     import re
@@ -212,6 +219,8 @@ def review_reasons(card):
     liquidity = execution.get("liquidity") or {}
     regime = context.get("market_regime") or {}
     debate = card.debate or {}
+    if debate_warning(card):
+        reasons.append(debate_warning(card))
     verdict = str(debate.get("verdict") or "")
     text = " ".join(map(str, [verdict, card.view, *card.invalidation]))
     if re.search(r"已(?:经)?(?:触发|失效|证伪|发生)|失效条件成立|论点不成立", text):

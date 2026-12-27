@@ -16,6 +16,10 @@ on:
     - cron: "0 0 * * 1-5"
   workflow_dispatch:
     inputs:
+      retry_09696:
+        description: 仅补刷 12 月 27 日失败的 HK 09696 对辩，须同时勾选 render_only
+        type: boolean
+        default: false
       render_only:
         description: 使用已提交的数据重新发布页面，跳过外部数据刷新
         type: boolean
@@ -50,6 +54,10 @@ jobs:
 
       - name: 核对发布分支
         run: |
+          if [ "${{ inputs.retry_09696 }}" = true ]; then
+            test "${{ inputs.render_only }}" = true
+            test "$GITHUB_RUN_ATTEMPT" = 1
+          fi
           test "$GITHUB_REF" = refs/heads/master
           git fetch origin master
           test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
@@ -118,6 +126,10 @@ jobs:
         if: inputs.render_only != true
         run: |
           timeout 600 python -m research.cli evolve || echo "!! evolve 超时或失败"
+
+      - name: 仅补刷天齐锂业上次空答
+        if: inputs.retry_09696 == true && inputs.render_only == true
+        run: timeout 360 python -c 'from research.cli import retry_09696; retry_09696()'
 
       - name: 生成单卡笔记与汇总页
         run: |
@@ -193,7 +205,7 @@ jobs:
             echo "!! 卡片的提交没能推回 origin/master（见「提交刷新后的卡片」那一步的 !! 行）"
             exit 1
           fi
-          if [ "${{ inputs.render_only }}" != "true" ]; then
+          if [ "${{ inputs.render_only }}" != "true" ] || [ "${{ inputs.retry_09696 }}" = true ]; then
             test ! -f /tmp/intake_failed
             python -m research.cli health
           fi

@@ -634,6 +634,9 @@ def note_fragment(card: Card) -> str:
         # 对辩读的是卡片当时的数，结论会过期：把对辩日期写在标题上
         stamp = debate_stamp(debate)
         dated = f" · {stamp} 的对辩" if stamp else ""
+        from .shortlist import debate_warning
+        if debate_warning(card):
+            parts.append(f'<p class="fact">{_esc(debate_warning(card))}</p>')
         if debate_state(card) != "fresh":
             parts.append('<p class="fact">对辩已过期，以下为历史记录，仅供复核。</p>')
         parts.append(

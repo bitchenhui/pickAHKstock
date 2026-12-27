@@ -147,7 +147,10 @@ def _card_facts(card: Card) -> str:
     from .note import quarterly
 
     lines = [f"标的：{card.name}（{card.market} {card.code}）",
-             f"当前判断：{card.view or '（未写）'}",
+             "旧判断、主线、情景、反证和失效条件仅为历史假设。禁止沿用其中的行情、估值、"
+             "同业统计、涨跌幅或商品数字。仅引用下列独立更新字段，缺失勿推算，"
+             "不同币种不可直接相除，区分单日与均值、累计与单季。",
+             f"历史判断：{card.view or '（未写）'}",
              f"研究主线：{card.horizon or '（未写）'}"]
     track = card.financials
     if track.path:
@@ -187,6 +190,10 @@ def _card_facts(card: Card) -> str:
         lines.append(f"盯的价格：{item.get('name', '')} {item['day']} {item.get('latest', '—')}"
                      f"{item.get('unit', '')}{trend} {item.get('basis', '')}")
     context = card.market_context or {}
+    if recent(context.get("as_of")) and context.get("price"):
+        unit = "港元" if card.market == "HK" else "元"
+        lines.append(f"行情时点 {context['as_of']}，股价 {context['price']} {unit}，"
+                     f"市值 {context.get('market_cap') or '待核'} {unit}")
     if context.get("stop_reference") and recent(context.get("bars_as_of")):
         lines.append(f"2ATR 参考失效线：{context['stop_reference']}"
                      f"（现价 {context.get('price', '—')}）")
@@ -329,9 +336,11 @@ def debate(card: Card) -> Debate:
         raise LLMError("未配置 LLM_API_KEY")
     facts = _card_facts(card)
     bull = _call("你是有经验的买方分析师，只用给定事实。", BULL_PROMPT.format(facts=facts)).strip()
+    if not bull:
+        raise LLMError("多方论证为空")
     bear = _call("你是有经验的卖方分析师，只用给定事实。", BEAR_PROMPT.format(facts=facts)).strip()
-    if not bull or not bear:
-        raise LLMError("多方或空方的论证是空的（模型没有返回内容）")
+    if not bear:
+        raise LLMError("空方论证为空")
     raw = _call("你是最终决策者，只用给定事实。",
                 SYNTH_PROMPT.format(facts=facts, bull=bull, bear=bear)).strip()
     verdict: dict = {}

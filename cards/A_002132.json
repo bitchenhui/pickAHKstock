@@ -185,12 +185,11 @@
       "分析师预期": "2026-12-27",
       "资本轨迹与同业": "2026-12-27",
       "执行层（流动性/相对强度/RSI）": "2026-12-27",
-      "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-27"
-    },
-    "refresh_failures": {
+      "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-27",
       "行业共振": "2026-12-27",
       "盯的价格": "2026-12-27"
-    }
+    },
+    "refresh_failures": {}
   },
   "financials": {
     "path": "已盈利",
@@ -731,18 +730,18 @@
     "level": "second",
     "report_period": "2026-09-30",
     "industry_members": 220,
-    "peers_with_forecast": 3,
-    "peers_same_sign": 2,
-    "peers_strong": 3,
-    "peers_up": 2,
+    "peers_with_forecast": 2,
+    "peers_same_sign": 1,
+    "peers_strong": 2,
+    "peers_up": 1,
     "peers_down": 1,
-    "same_sign_rate": 0.6666666666666666,
-    "market_same_sign_rate": 0.8421052631578947,
-    "lift": 0.7916666666666666,
-    "penetration": 0.013636363636363636,
-    "market_penetration": 0.018192263500574492,
-    "median_change_industry": 44.4,
-    "median_change_market": 96.2,
+    "same_sign_rate": 0.5,
+    "market_same_sign_rate": 0.8404255319148937,
+    "lift": 0.5949367088607594,
+    "penetration": 0.00909090909090909,
+    "market_penetration": 0.018073447413958853,
+    "median_change_industry": 30.0,
+    "median_change_market": 98.4,
     "same_sign_peers": [
       {
         "code": "000811",
@@ -754,83 +753,115 @@
     "background_market_up_rate": 0.0,
     "background_lift": 0.0,
     "background_note": "",
-    "verdict": "介于两者之间",
-    "note": "同行业 2/3 家同向，共振度居中",
-    "source": "申万二级行业成分股 + 东方财富业绩预告"
+    "verdict": "单点不可辨",
+    "note": "同行业只有 2 家发预告，说不清是共振还是特有",
+    "source": "申万二级行业成分股 + 东方财富业绩预告",
+    "coverage": {
+      "fetched": "2026-12-27",
+      "quote_day": "2026-12-25",
+      "anchor": "801012",
+      "url": "https://www.swsresearch.com/institute-sw/api/index_publish/current/?page=1&page_size=500&indextype=二级行业",
+      "indices": 124,
+      "stocks": 5202,
+      "pool": 95,
+      "mapped": 95,
+      "missing": []
+    },
+    "exclude_self": true
   },
   "commodities": {
-    "as_of": "2026-11-25",
-    "source": "akshare futures_spot_price_daily（期货品种对应现货价）",
+    "as_of": "2026-12-25",
+    "source": "生意社商品现货与期货价格对比表 · 现货列（元/吨）",
     "items": {
       "SI": {
-        "day": "2026-11-25",
-        "latest": 9520.0,
-        "chg_30d": -0.009365244536940653,
+        "day": "2026-12-25",
+        "latest": 9490.0,
+        "chg_30d": -0.00524109014675056,
         "chg_30d_short": false,
-        "chg_250d": -0.021582733812949617,
-        "chg_250d_short": false,
-        "low_250d": 9280.0,
-        "high_250d": 9780.0,
-        "position_250d": 0.48,
+        "chg_250d": -0.007322175732217606,
+        "chg_250d_short": true,
+        "low_250d": 9490.0,
+        "high_250d": 9570.0,
+        "position_250d": 0.0,
         "name": "工业硅（有机硅 DMC 上游代理）",
+        "url": "https://www.100ppi.com/sf/day-2026-12-25.html",
+        "unit": "元/吨",
+        "basis": "工业硅现期表现货列",
         "symbol": "SI",
         "series_tail": [
           {
-            "day": "2026-11-12",
             "symbol": "SI",
-            "price": 9540.0
+            "day": "2026-12-14",
+            "price": 9530.0,
+            "raw": 9530.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-13",
             "symbol": "SI",
-            "price": 9540.0
+            "day": "2026-12-15",
+            "price": 9530.0,
+            "raw": 9530.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-16",
             "symbol": "SI",
-            "price": 9560.0
+            "day": "2026-12-16",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-17",
             "symbol": "SI",
-            "price": 9560.0
+            "day": "2026-12-17",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-18",
             "symbol": "SI",
-            "price": 9570.0
+            "day": "2026-12-18",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-19",
             "symbol": "SI",
-            "price": 9570.0
+            "day": "2026-12-21",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-20",
             "symbol": "SI",
-            "price": 9570.0
+            "day": "2026-12-22",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-23",
             "symbol": "SI",
-            "price": 9560.0
+            "day": "2026-12-23",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-24",
             "symbol": "SI",
-            "price": 9520.0
+            "day": "2026-12-24",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           },
           {
-            "day": "2026-11-25",
             "symbol": "SI",
-            "price": 9520.0
+            "day": "2026-12-25",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           }
         ]
       }
-    },
-    "failures": [
-      "SI TimeoutExpired"
-    ]
+    }
   },
   "execution": {
     "as_of": "2026-12-27",
@@ -898,7 +929,8 @@
       "公司属于「已盈利」还是「未盈利」路径：已盈利",
       "最近三个季度赚的钱：2026Q1 0.57 亿 → 2026Q3 -0.44 亿（变弱）",
       "公司实际收到的钱：+7.62 亿（这是最硬的一条，纸面利润可以修饰，收到的钱很难）",
-      "工业硅（有机硅 DMC 上游代理）报价过期或缺失",
+      "同行数据太少，判断不了是不是行业行情",
+      "跟踪价格：工业硅（有机硅 DMC 上游代理），最近 30 个交易日 跌 1%",
       "最近有 5 条风险公告要看、担保这类可能暴雷的账 1 条（每条都要点开原文看，标题扫描会误报）"
     ],
     "watch": [

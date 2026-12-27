@@ -106,10 +106,13 @@
       "分析师预期": "2026-12-27",
       "资本轨迹与同业": "2026-12-27",
       "执行层（流动性/相对强度/RSI）": "2026-12-27",
-      "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-27"
-    },
-    "refresh_failures": {
+      "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-27",
       "行业共振": "2026-12-27"
+    },
+    "refresh_failures": {},
+    "debate_review": {
+      "as_of": "2026-12-27",
+      "reason": "剔自身后无同行预告。股价 10.42，动态参考线 9.709，旧价和旧线不能沿用。"
     }
   },
   "financials": {
@@ -557,19 +560,19 @@
     "industry": "光学光电子",
     "level": "second",
     "report_period": "2026-09-30",
-    "industry_members": 93,
-    "peers_with_forecast": 1,
-    "peers_same_sign": 1,
-    "peers_strong": 1,
-    "peers_up": 1,
+    "industry_members": 91,
+    "peers_with_forecast": 0,
+    "peers_same_sign": 0,
+    "peers_strong": 0,
+    "peers_up": 0,
     "peers_down": 0,
-    "same_sign_rate": 1.0,
-    "market_same_sign_rate": 0.8421052631578947,
-    "lift": 1.1875,
-    "penetration": 0.010752688172043012,
-    "market_penetration": 0.018192263500574492,
-    "median_change_industry": 217.0,
-    "median_change_market": 96.2,
+    "same_sign_rate": 0.0,
+    "market_same_sign_rate": 0.8404255319148937,
+    "lift": 0.0,
+    "penetration": 0.0,
+    "market_penetration": 0.018073447413958853,
+    "median_change_industry": null,
+    "median_change_market": 94.0,
     "same_sign_peers": [],
     "background_period": "",
     "background_up_rate": 0.0,
@@ -577,8 +580,20 @@
     "background_lift": 0.0,
     "background_note": "",
     "verdict": "单点不可辨",
-    "note": "同行业只有 1 家发预告，说不清是共振还是特有",
-    "source": "申万二级行业成分股 + 东方财富业绩预告"
+    "note": "同行业只有 0 家发预告，说不清是共振还是特有",
+    "source": "申万二级行业成分股 + 东方财富业绩预告",
+    "coverage": {
+      "fetched": "2026-12-27",
+      "quote_day": "2026-12-25",
+      "anchor": "801012",
+      "url": "https://www.swsresearch.com/institute-sw/api/index_publish/current/?page=1&page_size=500&indextype=二级行业",
+      "indices": 124,
+      "stocks": 5202,
+      "pool": 95,
+      "mapped": 95,
+      "missing": []
+    },
+    "exclude_self": true
   },
   "commodities": {},
   "execution": {
@@ -647,6 +662,7 @@
       "公司属于「已盈利」还是「未盈利」路径：已盈利",
       "最近三个季度赚的钱：2026Q1 -0.43 亿 → 2026Q3 0.11 亿（变强）",
       "公司实际收到的钱：-4.78 亿（这是最硬的一条，纸面利润可以修饰，收到的钱很难）",
+      "同行数据太少，判断不了是不是行业行情",
       "最近有 5 条风险公告要看、担保这类可能暴雷的账 1 条（每条都要点开原文看，标题扫描会误报）"
     ],
     "watch": [

@@ -1,0 +1,48 @@
+import unittest
+from unittest.mock import patch, Mock
+
+from research import cli, llm, shortlist
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_limit_to_failed_record(self):
+        card = Mock(market="HK", code="09696", debate={"as_of": "2026-12-22"},
+                    market_context={"debate_failed_at": "2026-12-27T22:43:31"})
+        with patch.object(cli.Card, "load", return_value=card) as load, \
+                patch.object(llm, "configured", return_value=True), \
+                patch.object(llm, "debate_state", return_value="stale"), \
+                patch("research.freshness.recent", return_value=True), \
+                patch("research.freshness.source_problems", return_value=[]) as problems, \
+                patch.object(cli, "_debate_one", return_value=(True, "")) as run, \
+                patch("sys.stdout"):
+            cli.retry_09696()
+            load.assert_called_once_with("HK", "09696")
+            problems.return_value = ["商品过期"]
+            with self.assertRaises(SystemExit):
+                cli.retry_09696()
+            problems.return_value = []
+            card.market_context.clear()
+            with self.assertRaises(SystemExit):
+                cli.retry_09696()
+            run.assert_called_once_with(card)
+
+    def test_empty_side_stops_and_preserves(self):
+        for side, answers in [("多方", [" "]), ("空方", ["ok", ""])]:
+            card = Mock(debate={"verdict": "旧判断"})
+            with patch.object(llm, "configured", return_value=True), \
+                    patch.object(llm, "_card_facts", return_value=""), \
+                    patch.object(llm, "plain_conclusion", return_value={}), \
+                    patch.object(llm, "_call", side_effect=answers) as call:
+                ok, message = cli._debate_one(card)
+                self.assertFalse(ok)
+                self.assertIn(side, message)
+                self.assertEqual(call.call_count, len(answers))
+                self.assertEqual(card.debate, {"verdict": "旧判断"})
+                card.save.assert_not_called()
+
+    def test_warning_expires_with_replaced_debate(self):
+        card = Mock(debate={"as_of": "2026-12-27"}, market_context={
+            "debate_review": {"as_of": "2026-12-27", "reason": "旧市值"}})
+        self.assertIn("旧市值", shortlist.debate_warning(card))
+        card.debate["as_of"] = "2026-12-28"
+        self.assertFalse(shortlist.debate_warning(card))

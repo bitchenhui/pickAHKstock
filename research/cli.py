@@ -886,6 +886,29 @@ def _debate_one(card: Card) -> tuple:
     return True, card.debate.get("verdict", "")
 
 
+def retry_09696():
+    """只恢复已核实的这次失败。生产工作流禁止重跑旧 SHA。"""
+    from . import llm
+    from .freshness import recent, source_problems
+
+    card = Card.load("HK", "09696")
+    ctx = card.market_context
+    if ((card.market, card.code) != ("HK", "09696")
+            or ctx.get("debate_failed_at") != "2026-12-27T22:43:31"
+            or card.debate.get("as_of") != "2026-12-22"
+            or llm.debate_state(card) != "stale"
+            or not recent(ctx.get("as_of")) or source_problems(card)
+            or not llm.configured()):
+        raise SystemExit("拒绝补刷，失败记录、行情时点或模型配置已变化")
+    ok, message = _debate_one(card)
+    if not ok:
+        for cause in ("多方论证为空", "空方论证为空", "合成结论是空的", "Timeout", "HTTPError"):
+            if cause in message:
+                raise SystemExit(f"HK 09696 {cause}，保留旧判断")
+        raise SystemExit("HK 09696 补刷失败，保留旧判断")
+    print("HK 09696 已补刷", card.debate["as_of"])
+
+
 def cmd_debate(args: argparse.Namespace) -> int:
     """给缺对辩、或对辩过期的卡片重跑多空对辩。
 
