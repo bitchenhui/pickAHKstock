@@ -39,6 +39,15 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(periods(date(2027, 1, 1)), ["2026-12-31", "2026-09-30"])
         self.assertEqual(periods(date(2027, 3, 1)), ["2027-03-31", "2026-12-31"])
 
+    def test_live_prices_never_refresh_a_stale_close(self):
+        today = date.today()
+        old = [{"day": "2020-01-01", "close": 1}]
+        now = [{"day": today.isoformat(), "close": 2}]
+        with patch.object(backtest, "load_prices", return_value=old), patch.object(
+                execution, "_sina_adjusted", side_effect=[old, now]):
+            self.assertFalse(execution.live_history("000001", "A", today, today))
+            self.assertEqual(execution.live_history("000001", "A", today, today), now)
+
     def test_volume_units(self):
         for volume, expected in [(100, 1), (1, 100), (10, None)]:
             bars = [dict(day="a", low=9, high=11, volume=volume, amount=1000)]

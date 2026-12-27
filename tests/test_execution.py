@@ -28,7 +28,7 @@ class RelativeStrengthTests(unittest.TestCase):
                  for i in range(60)] + [{"day": "2026-12-01", "close": 95.0}]
         from research import backtest
 
-        with unittest.mock.patch.object(backtest, "load_prices", return_value=stock), \
+        with unittest.mock.patch.object(execution, "live_history", return_value=stock), \
              unittest.mock.patch.object(backtest, "index_bars", return_value=index):
             out = execution.relative_strength("600001", "A")
         self.assertAlmostEqual(out["stock_return"], 20.0)      # 10 → 12
@@ -39,12 +39,13 @@ class RelativeStrengthTests(unittest.TestCase):
     def test_short_series_returns_none(self):
         from research import backtest
 
-        with unittest.mock.patch.object(backtest, "load_prices", return_value=[]):
+        with unittest.mock.patch.object(execution, "live_history", return_value=[]):
             self.assertIsNone(execution.relative_strength("600001", "A"))
 
 
 class FillTests(unittest.TestCase):
-    def test_fill_writes_execution(self):
+    @unittest.mock.patch.object(execution, "rsi_current", return_value=50)
+    def test_fill_writes_execution(self, rsi):
         card = Card(market="A", code="600001", name="测试", status="观察", view="")
         with unittest.mock.patch.object(execution, "avg_turnover_a",
                                         lambda code: {"avg_turnover": 5e7, "window": 20}), \

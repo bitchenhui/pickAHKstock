@@ -56,6 +56,7 @@ class CheckTests(unittest.TestCase):
 
         prices = prices or {}
         patches = [
+            unittest.mock.patch.object(execution, "_sina_adjusted", return_value=[]),
             unittest.mock.patch.object(sentinel, "fetch_snapshots", lambda codes: {
                 code: snapshot(code, prices.get(code, 10.5), as_of, change, volume)
                 for code in prices or {"600001": 10.5}}),
@@ -186,7 +187,7 @@ class ShortlistAlertTests(unittest.TestCase):
 
     def test_called_recommendation_otherwise(self):
         alert = sentinel.shortlist_alert([self.card(regime="震荡")])
-        self.assertEqual((alert.name, alert.kind), ("推荐清单", "清单变化"))
+        self.assertEqual((alert.name, alert.kind), ("研究清单", "清单变化"))
 
     def test_silent_when_list_unchanged(self):
         sentinel.shortlist_alert([self.card()])

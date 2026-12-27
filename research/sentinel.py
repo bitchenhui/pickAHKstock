@@ -102,7 +102,7 @@ def shortlist_alert(cards: list[Card]) -> Alert | None:
     shortlist = build_shortlist(cards)
     regimes = market_regimes(cards)
     all_down = bool(shortlist) and all(is_down(entry.card, regimes) for entry in shortlist)
-    label = "观察清单" if all_down else "推荐清单"
+    label = "观察清单" if all_down else "研究清单"
     state = _read_state()
     previous = state.get("shortlist") or {}
     if not isinstance(previous, dict):
@@ -122,7 +122,7 @@ def shortlist_alert(cards: list[Card]) -> Alert | None:
     if not parts:
         return None
     hint = ("大盘下行：这是观察名单，不是买入推荐。打开汇总页看清单与依据"
-            if all_down else "打开汇总页看完整清单与排序依据")
+            if all_down else "打开汇总页核对证据与风险")
     return Alert("A", "INDEX", label, "清单变化", "；".join(parts), hint,
                  fingerprint=LIST_FINGERPRINT)
 

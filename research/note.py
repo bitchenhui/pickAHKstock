@@ -629,6 +629,21 @@ def note_fragment(card: Card) -> str:
             + (f'<ul class="flags">{rows}</ul>' if rows else "")
             + '<p class="derived">结论不引入卡片之外的数字，不给概率与目标价</p></section>')
 
+    if card.invalidation:
+        items = "".join(f"<li>{_esc(item)}</li>" for item in card.invalidation)
+        parts.append(f'<section><h3>失效条件 · 逐条复核</h3><ol>{items}</ol></section>')
+    if card.evidence:
+        lines = []
+        for e in card.evidence:
+            title = _esc(e.title or e.publisher or e.id)
+            url = str(e.url or "")
+            if re.match(r"^https?://(?:static\.cninfo\.com\.cn|www\.cninfo\.com\.cn|"
+                        r"basic\.10jqka\.com\.cn|data\.eastmoney\.com)/", url):
+                title = f'<a href="{_esc(url)}" rel="noreferrer">{title}</a>'
+            lines.append(f'<li>{title} · 披露 {_esc(e.published or "未知")} · '
+                         f'记录 {_esc(e.observed or "未知")} · {_esc(e.status)}</li>')
+        parts.append('<section style="overflow-wrap:anywhere"><h3>证据与来源</h3><ul>'
+                     + "".join(lines) + '</ul></section>')
     action = _action_block(card)
     if action:
         parts.append(action)

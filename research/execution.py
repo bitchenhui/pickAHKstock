@@ -93,6 +93,30 @@ def liquidity_gate(avg_turnover: float | None, stake: float | None) -> dict:
     return out
 
 
+@lru_cache(maxsize=64)
+def _sina_adjusted(code, today):
+    import akshare as ak
+    symbol = ("sh" if code.startswith("6") else "sz") + code
+    frame = ak.stock_zh_a_daily(symbol=symbol, start_date=(today - timedelta(days=180)).strftime("%Y%m%d"),
+                                end_date=today.strftime("%Y%m%d"), adjust="qfq")
+    return sorted([{"day": str(r["date"])[:10], "close": float(r["close"])}
+                   for r in frame.to_dict("records")], key=lambda b: b["day"])
+
+
+def live_history(code, market, start, today):
+    """只用于当前观察面。整段替换，避免跨源拼接不同复权基点。"""
+    from .backtest import load_prices
+    from .freshness import recent
+    bars = load_prices(code, start, today)
+    if bars and recent(bars[-1]["day"]):
+        return bars
+    if market == "A":
+        bars = _sina_adjusted(code, today)
+        if bars and recent(bars[-1]["day"]):
+            return bars
+    return []
+
+
 def relative_strength(code: str, market: str, window: int = 60) -> dict | None:
     """个股相对指数的强弱：window 交易日收益之差（前复权口径）。
 
@@ -100,11 +124,11 @@ def relative_strength(code: str, market: str, window: int = 60) -> dict | None:
     市场下行时 rs>0 = 抗跌或独立行情；市场上行时 rs<0 = 掉队。
     这是「市场确认」维度，不改写基本面判断。
     """
-    from .backtest import hk_index_bars, index_bars, load_prices
+    from .backtest import hk_index_bars, index_bars
 
     today = date.today()
     start = today - timedelta(days=int(window * 2.2) + 30)
-    prices = load_prices(code, start, today)
+    prices = live_history(code, market, start, today)
     if len(prices) < window:
         return None
     index = (hk_index_bars if market == "HK" else index_bars)(start, today)
@@ -206,12 +230,10 @@ def rsi_14(closes: list[float]) -> float | None:
 
 def rsi_current(code: str, market: str) -> float | None:
     """当前 RSI（14 期，前复权日线）。"""
-    from .backtest import hk_index_bars, index_bars, load_prices
-    from datetime import timedelta
 
     today = date.today()
     start = today - timedelta(days=80)
-    bars = load_prices(code, start, today)
+    bars = live_history(code, market, start, today)
     if len(bars) < 15:
         return None
     return rsi_14([b["close"] for b in bars])

@@ -277,6 +277,7 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
 
     if background_pairs:
         result.background_period = background_period
+        background_pairs = [(c, v) for c, v in background_pairs if c != code]
         bg_industry = [change for pair_code, change in background_pairs
                        if mapping.get(pair_code) == industry]
         if bg_industry:

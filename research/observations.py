@@ -17,7 +17,7 @@ def freeze(cards, root=CARD_DIR):
                          industry=ctx.get("industry"), cap=ctx.get("market_cap"),
                          turnover=ctx.get("turnover"), updated=c.updated,
                          sources=[dict(url=e.url, published=e.published, observed=e.observed)
-                                  for e in c.evidence if e.url and e.url.startswith("https://")],
+                                  for e in c.evidence if e.url and e.url.startswith(("https://", "http://"))],
                          thesis_hash=sha256(str((c.view, c.invalidation)).encode()).hexdigest(),
                          financial_source=c.financials.source, quarters=c.financials.quarter_metrics,
                          eps=exp.get("eps_forecast") if exp.get("as_of") == now.date().isoformat() else None,

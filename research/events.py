@@ -161,6 +161,8 @@ def fetch_announcements(searchkey: str, start: date, end: date, max_pages: int =
         if (page == max_pages or len(items) < 30) and (
                 total > (page - 1) * 30 + len(items) or payload.get("hasMore")):
             import warnings
+            if not title_must:
+                raise EventError(f"巨潮公告截断，读取至第 {page} 页，服务端总数 {total}")
             warnings.warn(f"巨潮公告不完整，读取至第 {page} 页，服务端总数 {total}")
 
         if not items:

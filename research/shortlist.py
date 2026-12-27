@@ -221,6 +221,10 @@ def review_reasons(card):
         day = parse_day(item.date)
         if item.status == "待验证" and (not day or day < date.today()):
             reasons.append("到期未核 " + str(item.date or "日期未知"))
+    for e in card.evidence:
+        check = parse_day(e.next_check)
+        if check and check < date.today():
+            reasons.append("证据到期 " + check.isoformat())
     if card.status in ("降级", "淘汰"):
         reasons.append(card.status)
     if liquidity.get("level") != "无忧" or liquidity.get("verified") is not True:
@@ -233,8 +237,9 @@ def review_reasons(card):
               "财务": (context.get("refreshed") or {}).get("财务序列")}
     if card.market == "A":
         stamps["治理"] = ((card.scans or {}).get("segment_as_of") or {}).get("governance")
-    if card.market == "A":
-        stamps.update(资本=(card.capital or {}).get("as_of"),
+        stamps.update(强度=(execution.get("strength") or {}).get("as_of"),
+                      量能=((card.inputs or {}).get("volume") or {}).get("as_of"),
+                      资本=(card.capital or {}).get("as_of"),
                       估值=((card.inputs or {}).get("valuation") or {}).get("as_of"))
     if any(item.status == "已证伪" for item in card.catalysts):
         reasons.append("催化剂已证伪")
@@ -252,7 +257,7 @@ def passes_gate(card: Card) -> bool:
 
 
 def stance_group(card: Card) -> int:
-    """AI 对辩的表态：1 正面、0 没表态、-1 负面。只用来分组摆放，不计分。"""
+    """研究许可：1 续研、0 未判、-1 暂缓。仅展示。"""
     return ai_stance((card.debate or {}).get("verdict", ""))
 
 
