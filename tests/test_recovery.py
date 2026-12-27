@@ -24,7 +24,14 @@ class RecoveryTests(unittest.TestCase):
             card.market_context.clear()
             with self.assertRaises(SystemExit):
                 cli.retry_09696()
-            run.assert_called_once_with(card)
+            run.assert_called_once_with(card, compact=True)
+
+    def test_compact_retry_keeps_quotes_without_legacy_values(self):
+        facts = llm._compact_facts("情景·旧估值\n流动性：单日混均值\n盯的价格：新值\n研究主线：盈利")
+        self.assertNotIn("旧估值", facts)
+        self.assertNotIn("混均值", facts)
+        self.assertIn("新值", facts)
+        self.assertIn("未经复核", facts)
 
     def test_empty_side_stops_and_preserves(self):
         for side, answers in [("多方", [" "]), ("空方", ["ok", ""])]:

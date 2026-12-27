@@ -305,12 +305,15 @@ def _call_openai(base_url: str, api_key: str, model: str, system: str,
         payload = response.json()
         choices = payload.get("choices") or []
         if not choices:
+            print("模型空答：无候选")
             _time.sleep(3)
             continue
         content = (choices[0].get("message") or {}).get("content") or ""
         content = content.strip()
         if content:              # 推理模型可能首轮 content 为空（token 耗在推理）
             return content
+        reason = choices[0].get("finish_reason")
+        print("模型空答：", reason if reason in ("stop", "length", "content_filter") else "原因未知")
         _time.sleep(3)           # 空结果 → 等几秒重试
     return ""
 
@@ -325,7 +328,18 @@ def _call(system: str, user: str) -> str:
     return _call_anthropic(base_url, api_key, model, system, user)
 
 
-def debate(card: Card) -> Debate:
+def _compact_facts(facts: str) -> str:
+    """空答恢复时仅保留更新字段和明确标注的待核假设。"""
+    keep = ("标的：", "盈利路径：", "行业共振判定：", "相对强度", "盯的价格：",
+            "行情时点", "市场状态：", "失效条件：", "风险公告", "单季净利润：")
+    lines = [line for line in facts.splitlines() if line.startswith(keep)]
+    for line in facts.splitlines():
+        if line.startswith(("研究主线：", "收入/毛利变化是否可持续：")):
+            lines.append("历史研究摘录（未经复核，不可作为已证事实）" + line)
+    return "\n".join(lines)
+
+
+def debate(card: Card, *, compact=False) -> Debate:
     """跑一轮多空对辩。任一环节失败、或模型返回空内容，即抛错（调用方决定回落）。
 
     推理型模型有时把输出额度都花在推理上，正文返回空字符串（_call 重试三次仍空时
@@ -335,6 +349,8 @@ def debate(card: Card) -> Debate:
     if not configured():
         raise LLMError("未配置 LLM_API_KEY")
     facts = _card_facts(card)
+    if compact:
+        facts = _compact_facts(facts)
     bull = _call("你是有经验的买方分析师，只用给定事实。", BULL_PROMPT.format(facts=facts)).strip()
     if not bull:
         raise LLMError("多方论证为空")
@@ -529,7 +545,7 @@ def fill_judgment(card: Card) -> bool:
     return True
 
 
-def analyze(card: Card) -> dict:
+def analyze(card: Card, *, compact=False) -> dict:
     """完整分析：人话版结论 + （若配置了 LLM）多空对辩。
 
     返回 {plain: {...}, debate: {...} | None}
@@ -537,7 +553,7 @@ def analyze(card: Card) -> dict:
     result = {"plain": plain_conclusion(card), "debate": None}
     if configured():
         try:
-            result["debate"] = debate(card).to_dict()
+            result["debate"] = debate(card, compact=compact).to_dict()
         except Exception as exc:
             result["debate_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
     return result

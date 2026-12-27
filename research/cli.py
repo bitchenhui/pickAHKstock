@@ -869,11 +869,11 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
-def _debate_one(card: Card) -> tuple:
+def _debate_one(card: Card, *, compact=False) -> tuple:
     """给一张卡跑多空对辩并写回卡片。返回（是否成功，结论或失败原因）。"""
     from .llm import analyze
 
-    result = analyze(card)
+    result = analyze(card, compact=True) if compact else analyze(card)
     card.plain = result["plain"]
     debate = result.get("debate") or {}
     # 结论为空的也算失败：不能用一次空结果覆盖卡片上原有的对辩
@@ -900,7 +900,7 @@ def retry_09696():
             or not recent(ctx.get("as_of")) or source_problems(card)
             or not llm.configured()):
         raise SystemExit("拒绝补刷，失败记录、行情时点或模型配置已变化")
-    ok, message = _debate_one(card)
+    ok, message = _debate_one(card, compact=True)
     if not ok:
         for cause in ("多方论证为空", "空方论证为空", "合成结论是空的", "Timeout", "HTTPError"):
             if cause in message:
