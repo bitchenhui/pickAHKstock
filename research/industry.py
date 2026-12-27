@@ -24,6 +24,8 @@
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 import json
 import time
 from dataclasses import dataclass, field
@@ -82,7 +84,7 @@ def industry_map(level: str = "second", refresh: bool = False) -> dict[str, str]
         raise IndustryError(f"行业层级只支持 {sorted(LEVELS)}")
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"sw_{level}_map.json"
-    if cache_file.exists() and not refresh:
+    if cached_today(cache_file) and not refresh:
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
             if data:
@@ -241,6 +243,7 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
     def same_sign(value: float) -> bool:
         return (value >= 0) if company_change >= 0 else (value < 0)
 
+    pairs = list({c: value for c, value in pairs if c != code}.items())
     peers = [(pair_code, change) for pair_code, change in pairs
              if mapping.get(pair_code) == industry]
     result.peers_with_forecast = len(peers)
@@ -260,10 +263,10 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
     result.lift = (result.same_sign_rate / result.market_same_sign_rate
                    if result.market_same_sign_rate else 0.0)
 
-    members = sum(1 for name in mapping.values() if name == industry)
+    members = sum(1 for c, name in mapping.items() if name == industry and c != code)
     result.industry_members = members
     result.penetration = (result.peers_with_forecast / members) if members else 0.0
-    result.market_penetration = len(pairs) / len(mapping) if mapping else 0.0
+    result.market_penetration = len(pairs) / max(1, len(mapping) - int(code in mapping))
     result.median_change_industry = _median([change for _, change in peers
                                               if same_sign(change)])
     result.median_change_market = _median([change for _, change in pairs
@@ -341,13 +344,14 @@ def hk_resonance(code: str, peers: list[dict], days: int = 120) -> dict:
         if peer.get("code") == code:
             target_industry = industry
             target_direction = peer.get("direction", "")
-    same = [r for r in rows if r["industry"] == target_industry and target_industry]
+    same = list({r["code"]: r for r in rows if r["code"] != code and target_industry
+                 and r["industry"] == target_industry and r["direction"] in ("正向", "负向")}.values())
     same_direction = [r for r in same if r["direction"] and r["direction"] == target_direction]
     positive = [r for r in same if r["direction"] == "正向"]
     negative = [r for r in same if r["direction"] == "负向"]
     peers_with_forecast = len(same)
     peers_same_sign = len(same_direction)
-    if peers_with_forecast < MIN_PEERS:
+    if peers_with_forecast < MIN_PEERS or target_direction not in ("正向", "负向"):
         verdict = "单点不可辨"
         note = (f"港股池子小（{days} 天约 {len(rows)} 家披露），"
                 f"同行业只有 {peers_with_forecast} 家，判不了共振")

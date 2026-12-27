@@ -106,7 +106,7 @@ class Account:
         total = 0.0
         for position in self.positions:
             value = position.shares * position.cost
-            total += value / self.fx_cny_per_hkd if position.currency == "HKD" else value
+            total += value * self.fx_cny_per_hkd if position.currency == "HKD" else value
         return total
 
     def equity(self) -> float:
@@ -148,7 +148,7 @@ class Account:
 class Plan:
     code: str
     name: str
-    action: str            # 可加仓 / 不加仓 / 仅观察 / 减仓 / 空仓
+    action: str            # 模拟上限 / 不加仓 / 仅观察 / 减仓 / 空仓
     lots: int = 0
     shares: int = 0
     notional: float = 0.0
@@ -207,15 +207,15 @@ def plan_for(card: Card, account: Account) -> Plan:
         plan.reasons.append(
             f"已持有 {holding.shares} 股，但卡片状态已变为「{card.status}」，"
             f"按研究结论应减仓或清仓（{card.log[-1].event if card.log else '状态变更'}）")
-        plan.shares = holding.shares
-        plan.notional = round(holding.shares * (price or holding.cost), 2)
+        plan.shares = holding.shares if card.status == "淘汰" else 0
+        plan.notional = round(plan.shares * (price or holding.cost), 2)
         return plan
 
     # 1) 研究状态：只有进入「持仓研究」才谈得上加仓
     if card.status != "持仓研究":
         plan.reasons.append(f"卡片状态为「{card.status}」，未通过研究关")
         return plan
-    if any(c.result != "通过" for c in card.account_checks):
+    if not card.account_checks or any(c.result != "通过" for c in card.account_checks):
         plan.reasons.append("仍有未通过的账户检查")
         return plan
 
@@ -241,8 +241,13 @@ def plan_for(card: Card, account: Account) -> Plan:
     if stop is not None and stop < price:
         risk_lots = int((capital * account.risk_per_trade) // ((price - stop) * lot))
     else:
-        risk_lots = int((capital * account.max_position_pct) // (price * lot))
-    alloc_lots = int((capital * account.max_position_pct) // (price * lot))
+        plan.reasons.append("风险参考线缺失或无效")
+        return plan
+    held = sum(p.shares for p in account.positions if p.market == card.market and p.code == card.code)
+    risk_lots = max(0, risk_lots - (held + lot - 1) // lot)
+    allocation = min(capital * account.max_position_pct - held * price,
+                     capital * account.max_total_pct - account.market_position_value(card.market))
+    alloc_lots = int(allocation // (price * lot))
     available_cash = account.cash(card.market) - capital * account.cash_floor_pct
     cash_lots = int(max(0.0, available_cash) // (price * lot))
     lots = max(0, min(risk_lots, alloc_lots, cash_lots))
@@ -256,7 +261,8 @@ def plan_for(card: Card, account: Account) -> Plan:
                            // (price * lot))
         lots = min(lots, max(0, sector_room))
     else:
-        plan.reasons.append("卡片未标注行业分类，单一行业上限未生效")
+        plan.reasons.append("行业未知，无法核对上限")
+        return plan
 
     if lots <= 0:
         plan.reasons.append("受风险预算、单只上限、现金下限或行业暴露约束，本轮不加仓")
@@ -265,36 +271,39 @@ def plan_for(card: Card, account: Account) -> Plan:
     holding = account.holding_in(card.market, card.code)
     if holding:
         plan.reasons.append(f"已持有 {holding.shares} 股，本次为加仓上限")
-    # 市场状态：下行市里这类高 beta 标的的下跌日弹性是随机的 1.1–1.3 倍。
-    # 这里**只提示不自动改**——仓位规则是使用者自己的参数（account.json），
-    # 工具不替他改；要生效可以自己把单只上限调低，或在策略里写死这条。
-    # A/HK 各看自己的指数（沪深300/恒生指数），不跨市场混用状态。
-    regime = _regime_of(card.market)
-    factor = regime.position_factor() if regime else 1.0
-    if factor < 1.0:
-        caveat = f"（{regime.caveat}）" if getattr(regime, "caveat", "") else ""
-        plan.reasons.append(f"市场在下行（{regime.note}），建议仓位按 {factor:.1f}× 折算"
-                            f"（约 {int(lots * factor)} 手）——高 beta 标的在下跌市里"
-                            f"是放大器不是信号{caveat}；本次未自动修改账户参数")
-    plan.action = "可加仓"
+    from .shortlist import passes_gate
+    from .freshness import recent
+    if (not passes_gate(card) or not recent(context.get("bars_as_of"))
+            or context["market_regime"]["state"] == "下行"):
+        plan.reasons.append("研究、时效或市场风险检查未通过")
+        return plan
+    if any(not p.sector or p.currency != account.currency(p.market) for p in account.positions):
+        plan.reasons.append("存量持仓行业或币种未核对")
+        return plan
+    if not holding and len({(p.market, p.code) for p in account.positions}) >= account.max_positions:
+        plan.reasons.append("持仓只数已满")
+        return plan
+    plan.action = "模拟上限"
     plan.lots = lots
     plan.shares = lots * lot
     plan.notional = round(plan.shares * price, 2)
     return plan
 
 
-def _regime_of(market: str):
-    """该市场的状态对象；取不到就 None（折算系数按 1.0 处理）。"""
-    try:
-        from .regime import market_regime
-
-        return market_regime(market=market)
-    except Exception:
-        return None
-
-
 def portfolio_plan(cards: list[Card], account: Account) -> list[Plan]:
-    return [plan_for(card, account) for card in cards]
+    """按输入顺序预留额度，未执行的退出不释放资金。"""
+    from copy import deepcopy
+    budget = deepcopy(account)
+    plans = []
+    for card in cards:
+        plan = plan_for(card, budget)
+        plans.append(plan)
+        if plan.action == "模拟上限":
+            ctx = card.market_context
+            budget.positions.append(Position(card.market, card.code, card.name, plan.shares,
+                                             price_of(card), account.currency(card.market),
+                                             ctx.get("industry") or ctx.get("sector")))
+    return plans
 
 
 def account_summary(cards: list[Card], account: Account) -> dict:
@@ -307,7 +316,8 @@ def account_summary(cards: list[Card], account: Account) -> dict:
     states: dict[str, int] = {}
     for card in cards:
         states[card.status] = states.get(card.status, 0) + 1
-    planned = sum(p.notional for p in plans if p.action == "可加仓")
+    planned = sum(p.notional * (account.fx_cny_per_hkd if c.market == "HK" else 1)
+                  for c, p in zip(cards, plans) if p.action == "模拟上限")
     return {
         "equity": account.equity(),
         "position_value": account.position_value(),

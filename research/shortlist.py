@@ -158,9 +158,9 @@ def _card_signals(card: Card) -> list[tuple[str, int, str]]:
     if stance:
         stamp = debate_stamp(card.debate)
         rows.append(("AI", 2 * stance,
-                     f"AI 对辩（{stamp}）倾向{'正面' if stance > 0 else '负面'}"
+                     f"AI 对辩（{stamp}）{'允许继续研究' if stance > 0 else '暂缓研究'}"
                      if stamp else
-                     f"AI 对辩倾向{'正面' if stance > 0 else '负面'}"))
+                     f"AI 对辩{'允许继续研究' if stance > 0 else '暂缓研究'}"))
 
     if commodities:
         tailwind = any((item.get("chg_30d") or 0) > 0 for item in commodities.values())
@@ -171,7 +171,7 @@ def _card_signals(card: Card) -> list[tuple[str, int, str]]:
     if level in ("谨慎", "危险"):
         rows.append(("流动性", -2, f"流动性{level}"))
     elif level == "无忧":
-        rows.append(("流动性", 1, "进出无冲击"))
+        rows.append(("流动性", 1, "流动性量级通过"))
 
     return rows
 
@@ -199,17 +199,56 @@ def score_card(card: Card, weights: dict[str, float] | None = None) -> Shortlist
                           plain=_plain_reason(factors))
 
 
-def passes_gate(card: Card) -> bool:
-    """硬门槛：状态在观察/持仓、结论等级证据充分、没有阻塞项、进得去出得来。
+def review_reasons(card):
+    """保留原始论点，风险命中只提示人工复核。"""
+    import re
+    from .freshness import recent, parse_day
 
-    流动性「谨慎/危险」的卡不进清单——这是能不能成交的问题（strategy-v1 的
-    可投资性检查），不是收益预测，所以做成门槛而不是打分。
-    """
-    level = ((card.execution or {}).get("liquidity") or {}).get("level")
-    return (card.status in ("观察", "持仓研究")
-            and card.derived_level() == "证据充分"
-            and not blocking(validate(card))
-            and level not in ("谨慎", "危险"))
+    reasons = []
+    context = card.market_context or {}
+    execution = card.execution or {}
+    liquidity = execution.get("liquidity") or {}
+    regime = context.get("market_regime") or {}
+    debate = card.debate or {}
+    verdict = str(debate.get("verdict") or "")
+    text = " ".join(map(str, [verdict, card.view, *card.invalidation]))
+    if re.search(r"已(?:经)?(?:触发|失效|证伪|发生)|失效条件成立|论点不成立", text):
+        reasons.append("疑似失效，核对原文")
+    if (re.search("冲突|矛盾", text) or
+            (ai_stance(verdict) > 0 and re.search("看空|偏空|不买|不建仓", verdict))):
+        reasons.append("证据或方向冲突")
+    for item in card.catalysts:
+        day = parse_day(item.date)
+        if item.status == "待验证" and (not day or day < date.today()):
+            reasons.append("到期未核 " + str(item.date or "日期未知"))
+    if card.status in ("降级", "淘汰"):
+        reasons.append(card.status)
+    if liquidity.get("level") != "无忧" or liquidity.get("verified") is not True:
+        reasons.append("流动性未通过或单位未核")
+    if regime.get("state") not in ("上行", "震荡", "下行"):
+        reasons.append("指数状态未知")
+    stamps = {"行情": context.get("as_of"), "指数": regime.get("day"),
+              "成交额": liquidity.get("as_of"), "执行": execution.get("as_of"),
+              "公告": ((card.scans or {}).get("segment_as_of") or {}).get("risks"),
+              "财务": (context.get("refreshed") or {}).get("财务序列")}
+    if card.market == "A":
+        stamps["治理"] = ((card.scans or {}).get("segment_as_of") or {}).get("governance")
+    if card.market == "A":
+        stamps.update(资本=(card.capital or {}).get("as_of"),
+                      估值=((card.inputs or {}).get("valuation") or {}).get("as_of"))
+    if any(item.status == "已证伪" for item in card.catalysts):
+        reasons.append("催化剂已证伪")
+    if verdict:
+        stamps["对辩"] = debate.get("as_of")
+    old = [label for label, stamp in stamps.items() if not recent(stamp)]
+    if old:
+        reasons.append("过期或缺时点 " + "、".join(old))
+    return reasons
+
+
+def passes_gate(card: Card) -> bool:
+    return (card.status in ("观察", "持仓研究") and not review_reasons(card)
+            and card.derived_level() == "证据充分" and not blocking(validate(card)))
 
 
 def stance_group(card: Card) -> int:
@@ -218,14 +257,8 @@ def stance_group(card: Card) -> int:
 
 
 def _ordered(entries: list[ShortlistEntry]) -> list[ShortlistEntry]:
-    """得分高的在前；得分相同的按 AI 对辩的表态分组（正面 → 没表态 → 负面），
-    组内按代码顺序。
-
-    分组不是排序因子：不计分、没有权重，只是把模型明确看好的摆在一起——十几张卡
-    里只有三四张是正面的，按代码排会把它们埋在中间。它同样没经过历史检验，
-    页面上写明。
-    """
-    entries.sort(key=lambda e: (-e.score, -stance_group(e.card), e.card.code))
+    """同分只按市场、代码展示，AI 研究许可不改变顺序。"""
+    entries.sort(key=lambda e: (-e.score, e.card.market, e.card.code))
     return entries
 
 

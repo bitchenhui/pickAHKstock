@@ -10,10 +10,10 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from datetime import date, timedelta
 from pathlib import Path
 
-from .ths import fetch_daily_history
 
 # 流动性分级：日均成交额 ÷ 单笔金额的倍数。20 倍以下冲击显著。
 LIQUID_DANGER = 20
@@ -22,22 +22,46 @@ LIQUID_CAUTION = 100
 ACCOUNT_FILE = Path(__file__).resolve().parent.parent / "account.json"
 
 
-def avg_turnover_a(code: str, window: int = 20) -> dict | None:
-    """A 股 20 日均成交额（元）：THS 日线的量（手）×100×当日收盘，逐日近似。
+@lru_cache(maxsize=64)
+def raw_bars(code, today):
+    """东财不复权日线，同时返回价、量、额；同一进程内按日期复用。"""
+    import akshare as ak
+    start = (today - timedelta(days=120)).replace(day=1).strftime("%Y%m%d")
+    end = today.strftime("%Y%m%d")
+    try:
+        frame = ak.stock_zh_a_hist(symbol=code, start_date=start, end_date=end, adjust="", timeout=10)
+        bars = [{"day": str(r["日期"])[:10], "volume": float(r["成交量"]),
+                 "amount": float(r["成交额"]), "low": float(r["最低"]), "high": float(r["最高"]),
+                 "source": "东财不复权日线"} for r in frame.to_dict("records")]
+    except Exception:
+        bars = []
+    if len(bars) < 20:
+        symbol = ("sh" if code.startswith("6") else "sz") + code
+        frame = ak.stock_zh_a_daily(symbol=symbol, start_date=start, end_date=end, adjust="")
+        bars = [{"day": str(r["date"])[:10], "volume": float(r["volume"]),
+                 "amount": float(r["amount"]), "low": float(r["low"]), "high": float(r["high"]),
+                 "source": "新浪不复权日线"} for r in frame.to_dict("records")]
+    return sorted(bars, key=lambda r: r["day"])
 
-    近似口径：用量×收盘价代替真实成交额（缺日内 VWAP），对数量级判断
-    （够不够 20 倍冗余）完全够用，不做精确成交额声明。
-    """
+
+def avg_turnover_a(code: str, window: int = 20) -> dict | None:
+    """逐日用成交额/成交量核对股与手，均价必须落在同日高低价区间。"""
     today = date.today()
-    bars = fetch_daily_history(code, [today.year - 1, today.year])
-    if len(bars) < window:
+    bars = raw_bars(code, today)[-window:]
+    if len(bars) < window or len({b["day"] for b in bars}) != window:
         return None
-    daily = [(bar["volume"] * 100 * bar["close"]) for bar in bars[-window:]]
-    if not any(daily):
+    units = {1, 100}
+    for b in bars:
+        if not b.get("amount") or b["volume"] <= 0:
+            return None
+        units = {u for u in units if b["low"] - 0.01 <= b["amount"] / (b["volume"] * u)
+                 <= b["high"] + 0.01}
+    if len(units) != 1:
         return None
-    return {"avg_turnover": sum(daily) / len(daily), "window": window,
-            "as_of": bars[-1]["day"],
-            "note": "量×收盘近似口径，够数量级判断"}
+    return {"avg_turnover": sum(b["amount"] for b in bars) / window, "window": window,
+            "as_of": bars[-1]["day"], "source": bars[-1].get("source"), "verified": True,
+            "shares_per_unit": units.pop(), "last_amount": bars[-1]["amount"],
+            "last_volume": bars[-1]["volume"]}
 
 
 def liquidity_gate(avg_turnover: float | None, stake: float | None) -> dict:
@@ -65,7 +89,7 @@ def liquidity_gate(avg_turnover: float | None, stake: float | None) -> dict:
         out["note"] = f"日均额为单笔的 {_mult(ratio)}：分批挂单，避开开盘半小时"
     else:
         out["level"] = "无忧"
-        out["note"] = f"日均额为单笔的 {_mult(ratio)}：小资金进出无冲击"
+        out["note"] = f"日均额为单笔的 {_mult(ratio)}：仅为量级参考"
     return out
 
 
@@ -87,12 +111,14 @@ def relative_strength(code: str, market: str, window: int = 60) -> dict | None:
     if len(index) < window:
         return None
 
-    def _ret(series: list[dict]) -> float:
-        head = series[-1]["close"]
-        tail = series[-window]["close"]
-        return head / tail - 1 if tail else 0.0
-
-    stock_ret, index_ret = _ret(prices), _ret(index)
+    if len(prices) <= window:
+        return None
+    levels = {b["day"]: b["close"] for b in index}
+    a, b = prices[-window - 1], prices[-1]
+    if not a["close"] or not levels.get(a["day"]) or not levels.get(b["day"]):
+        return None
+    stock_ret = b["close"] / a["close"] - 1
+    index_ret = levels[b["day"]] / levels[a["day"]] - 1
     rs = stock_ret - index_ret
     return {"window": window, "stock_return": round(stock_ret * 100, 1),
             "index_return": round(index_ret * 100, 1), "rs": round(rs * 100, 1),
@@ -131,15 +157,22 @@ def fill_execution(card) -> dict:
     stake = _stake_from_account()
     out: dict = {"as_of": date.today().isoformat(), "stake": stake}
     if card.market == "A":
-        turnover = avg_turnover_a(card.code)
+        try:
+            turnover = avg_turnover_a(card.code)
+        except Exception:
+            turnover = None
         liquidity = liquidity_gate(turnover.get("avg_turnover") if turnover else None, stake)
+        if turnover:
+            liquidity.update(turnover)
     else:
         # 港股无 THS 日线：用快照当日成交额做单日口径，标注清楚
         from .quotes import fetch_snapshots
 
         snapshot = fetch_snapshots([(card.market, card.code)]).get(card.code)
         turnover = snapshot.turnover if snapshot else None
-        liquidity = liquidity_gate(turnover, stake)
+        # 不把人民币单笔预算当港元。单次快照不等价于日均额。
+        liquidity = liquidity_gate(turnover, None)
+        liquidity.update(verified=False, as_of=snapshot.as_of if snapshot else "", source="腾讯快照")
         if turnover:
             liquidity["note"] = "单日成交额口径（港股无日线额缓存）：" + liquidity["note"]
     out["liquidity"] = liquidity
@@ -156,7 +189,7 @@ def fill_execution(card) -> dict:
 
 
 def rsi_14(closes: list[float]) -> float | None:
-    """标准 Wilder 14 期 RSI。"""
+    """简单均值 Cutler 14 期 RSI。"""
     if len(closes) < 15:
         return None
     gains, losses = [], []

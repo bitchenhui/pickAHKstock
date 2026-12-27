@@ -1,4 +1,5 @@
 import tempfile
+from fresh_card import fresh
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -97,7 +98,7 @@ class RenderTests(unittest.TestCase):
         card.financials.path = "已盈利"
         card.financials.recurring_judgment = "可重复"
         card.financials.cyclical_judgment = "不适用"
-        return card
+        return fresh(card)
 
     def test_notebook_fragment_orders_and_counts(self):
         other = card_with_metrics()
@@ -121,22 +122,22 @@ class RenderTests(unittest.TestCase):
         fragment = notebook_fragment([self._full_card()])
         self.assertIn("观察名单", fragment)
         self.assertIn("大盘下行，本轮不出推荐", fragment)
-        self.assertIn("大盘下行：暂停给出持仓候选", fragment)
+        self.assertIn("自动调权已暂停", fragment)
         self.assertNotIn("今日推荐", fragment)
         # 单卡页也要提示：AI 的「可进持仓」没有考虑大盘
         page = note_fragment(self._full_card())
         self.assertIn("大盘下行中，本页不构成建仓依据", page)
 
-    def test_normal_market_keeps_recommendation_and_candidates(self):
+    def test_nonzero_experimental_weight_cannot_enable_recommendations(self):
         card = self._full_card()
         card.market_context = {"market_regime": {"state": "上行", "day": "2026-11-24"}}
         # 有计分因子时才叫「推荐」；这里临时给一个非零权重来测这个分支
         weights = {name: 0.0 for name in evolution.DEFAULT_WEIGHTS}
         weights["估值"] = 1.0
         with unittest.mock.patch("research.note.current_weights", return_value=(weights, 0)):
-            fragment = notebook_fragment([card])
-        self.assertIn("今日推荐", fragment)
-        self.assertIn("持仓候选", fragment)
+            fragment = notebook_fragment([fresh(card)])
+        self.assertNotIn("今日推荐", fragment)
+        self.assertNotIn("持仓候选", fragment)
         self.assertNotIn("观察名单 · 大盘下行", fragment)
         self.assertNotIn("大盘下行中", note_fragment(card))
 
@@ -144,10 +145,10 @@ class RenderTests(unittest.TestCase):
         # 默认权重全为 0（都没有通过检验）：清单没有先后之分，不能叫推荐
         card = self._full_card()
         card.market_context = {"market_regime": {"state": "上行", "day": "2026-11-24"}}
-        fragment = notebook_fragment([card])
+        fragment = notebook_fragment([fresh(card)])
         self.assertIn("过了质量门的卡片（按代码顺序）", fragment)
         self.assertIn("没有任何排序因子通过历史检验", fragment)
-        self.assertIn("还没有排序因子通过历史检验", fragment)
+        self.assertIn("自动调权已暂停", fragment)
         self.assertNotIn("今日推荐", fragment)
         self.assertIn("13 期检验未通过", fragment)          # 权重依据表
         self.assertIn("各因子均未计分", fragment)
@@ -162,13 +163,12 @@ class RenderTests(unittest.TestCase):
         positive.debate = {"verdict": "可进持仓研究", "as_of": "2026-11-24"}
         for card in (negative, positive):
             card.market_context = {"market_regime": {"state": "上行", "day": "2026-11-24"}}
-        fragment = notebook_fragment([negative, positive])
-        self.assertIn("AI 对辩倾向正面的在前", fragment)
-        self.assertLess(fragment.index("正面股"), fragment.index("负面股"))
-        self.assertIn('<div class="sl-rank stance-pos">▲</div>', fragment)
-        self.assertIn('<div class="sl-rank stance-neg">▼</div>', fragment)
+        fragment = notebook_fragment([fresh(negative), fresh(positive)])
+        self.assertIn("研究许可", fragment)
+        self.assertLess(fragment.index("负面股"), fragment.index("正面股"))
+        self.assertIn(">续研</div>", fragment)
+        self.assertIn(">暂缓</div>", fragment)
         self.assertNotIn('<div class="sl-rank">1</div>', fragment)
-        self.assertIn("这个先后同样没有经过历史检验", fragment)
         self.assertNotIn("今日推荐", fragment)
 
     def test_names_link_to_their_card_pages_when_those_exist(self):
@@ -180,7 +180,7 @@ class RenderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "A_600001.html").write_text("x", encoding="utf-8")
             with unittest.mock.patch("research.note.NOTE_DIR", Path(tmp)):
-                fragment = notebook_fragment([card])
+                fragment = notebook_fragment([fresh(card)])
         # 清单里一行、全卡表里一行
         self.assertEqual(fragment.count('<a class="card-link" href="A_600001.html">测试股</a>'), 2)
 

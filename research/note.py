@@ -12,6 +12,7 @@ note 把卡片渲染成人愿意看的形态——每张卡一篇笔记，notebo
 from __future__ import annotations
 
 import html
+import json
 import re
 from datetime import date
 from pathlib import Path
@@ -20,7 +21,7 @@ from .card import Card, blocking, validate
 from .evolution import WEIGHT_EVIDENCE, current_weights
 from .llm import debate_stamp
 from .shortlist import (ShortlistEntry, build_shortlist, is_down, market_regimes,
-                        stance_group)
+                        review_reasons, stance_group)
 
 NOTE_DIR = Path(__file__).resolve().parent.parent / "cards" / "notes"
 
@@ -412,7 +413,7 @@ def _regime_line(card: Card) -> str:
     regime = (card.market_context or {}).get("market_regime") or {}
     if not regime:
         return ""
-    factor = "按 0.5× 折算" if regime.get("state") == "下行" else "不折算"
+    factor = "0.5× 仅为历史假设" if regime.get("state") == "下行" else "不折算"
     index_name = regime.get("index") or ("恒生指数" if card.market == "HK" else "沪深300")
     caveat = f"；{_esc(regime['caveat'])}" if regime.get("caveat") else ""
     return (f"市场状态<b>{_esc(regime.get('state', '—'))}</b>（{_esc(regime.get('day', ''))}，"
@@ -462,12 +463,15 @@ def note_fragment(card: Card) -> str:
     blocks = blocking(findings)
 
     parts: list[str] = []
+    reasons = review_reasons(card)
+    if reasons:
+        parts.append('<section class="warn-box"><h3>仅供观察</h3>' + _esc(" · ".join(reasons)) + '</section>')
     if ((card.market_context or {}).get("market_regime") or {}).get("state") == "下行":
         parts.append(
             '<section class="warn-box"><h3>⚠ 大盘下行中，本页不构成建仓依据</h3>'
             '<p class="fact">下面「多空对辩」里的「可进持仓」只是模型对公司事实的判断，'
-            '没有考虑市场状态。系统检验过的规则是：下跌市里这类票跌得比大盘更多，'
-            '仓位打五折，此时不出建仓结论。</p></section>')
+            '没有考虑市场状态。历史样本有限，'
+            '仓位折算未经独立验证。</p></section>')
     parts.append(
         f'<div class="author"><div class="avatar" aria-hidden="true">研</div><div>'
         f'<div class="who">{_esc(card.name)}（{_esc(card.market)} {_esc(card.code)}）</div>'
@@ -523,6 +527,15 @@ def note_fragment(card: Card) -> str:
             + (f'<p class="fact">销售毛利率（累计口径，近三期）：{margin_text}</p>' if margin_text else "")
             + '<p class="derived">单季值由累计披露相减推算，需回定期报告原文核对</p></section>')
 
+    if card.financials.quarter_periods:
+        period = card.financials.quarter_periods[0]
+        metrics = card.financials.quarter_metrics
+        quality = " · ".join(k + " " + str(metrics.get(k, {}).get(period) or "—")
+                             for k in ("净利润", "扣非净利润", "每股经营现金流",
+                                       "应收账款周转天数", "存货周转天数"))
+        parts.append('<section><h3>单季盈利与现金质量 · ' + _esc(period)
+                     + '</h3><p class="fact">' + _esc(quality) + '</p><p class="derived">'
+                     + _esc(card.financials.source) + ' · 累计经营现金流另列，不与单季混算。</p></section>')
     if resonance:
         industry = resonance.get("industry") or "—"
         if resonance.get("market") == "HK" or resonance.get("level") == "hk":
@@ -534,6 +547,8 @@ def note_fragment(card: Card) -> str:
                     f"同向 {resonance.get('peers_same_sign', 0)} 家"
                     f"（同向率 {(resonance.get('same_sign_rate') or 0) * 100:.0f}%）")
             caveat = "共振高=行业给的；行业反转时会一起跌"
+        if not resonance.get("exclude_self"):
+            caveat = "旧口径可能包含自身，需重算"
         parts.append(
             f'<section><h3>3️⃣ 行业还是公司</h3>'
             f'<p class="fact">行业：<b>{_esc(industry)}</b> ｜ {core}</p>'
@@ -592,10 +607,11 @@ def note_fragment(card: Card) -> str:
     coverage = expectations.get("coverage")
     parts.append(
         f'<section><h3>👤 第三方预期</h3>'
+        f'<p class="derived">抓取 {_esc(expectations.get("as_of") or "未知")} · 当前快照，不能回填公告前基线</p>'
         f'<p class="fact">覆盖机构 <b>{_esc(coverage if coverage is not None else "—")}</b> 家 ｜ '
         f'最新评级 {_esc(expectations.get("latest_rating") or "—")} ｜ '
         f'目标价 {_esc(expectations.get("target_price") or "—")}</p>'
-        + ('<p class="fact">⚠ 无机构覆盖：缺第三方预期这条证据，需自行补</p>'
+        + ('<p class="fact">⚠ 未取得机构覆盖数据：缺第三方预期这条证据，需自行补</p>'
            if not coverage else "") + "</section>")
 
     debate = card.debate or {}
@@ -720,9 +736,9 @@ def _action_block(card: Card) -> str:
     blocks = len(blocking(validate(card)))
     act.append(f"质量门{'通过' if not blocks else f'还有 {blocks} 项阻塞'}")
     if regime.get("state"):
-        factor = "0.5×" if regime.get("state") == "下行" else "全额"
+        factor = "0.5× 未验证" if regime.get("state") == "下行" else "仅观察"
         act.append(f"市场状态 {regime.get('state')}（仓位按 {factor}）")
-    if liquidity.get("level"):
+    if liquidity.get("verified") and liquidity.get("level"):
         act.append(f"流动性 {liquidity['level']}")
     quit_lines = list(card.invalidation[:3])
     stop = (card.market_context or {}).get("stop_reference")
@@ -753,7 +769,8 @@ def _trading_inputs_block(card: Card) -> str:
     volume = inputs.get("volume") or {}
     strength = execution.get("strength") or {}
     rsi = execution.get("rsi")
-    level = (execution.get("liquidity") or {}).get("level")
+    liq = execution.get("liquidity") or {}
+    level = liq.get("level") if liq.get("verified") else "单位未核"
     rows: list[str] = []
     pb_pct, pe_pct = valuation.get("pb_percentile"), valuation.get("pe_percentile")
     if pb_pct is not None and valuation.get("pb") is not None:
@@ -774,6 +791,9 @@ def _trading_inputs_block(card: Card) -> str:
                     f"{volume.get('vol_ratio_20_60', '—')} 倍）")
     if level and level != "未评估":
         rows.append(f"流动性：{level}")
+    if liq.get("verified"):
+        rows.append(f"{liq.get('source')} · 截至 {liq.get('as_of')} · "
+                    f"20 日均成交额 {_fmt(liq.get('avg_turnover'))}元 · 量额逐日核对")
     if not rows:
         return ""
     lines = "".join(f'<li><span class="m">·</span><span>{_esc(row)}</span></li>' for row in rows)
@@ -783,15 +803,7 @@ def _trading_inputs_block(card: Card) -> str:
 
 
 def _position_rule() -> str:
-    """仓位纪律一行：读 account.json 的只数与单只上限（云端没有这个文件就说没有）。"""
-    import json
-
-    try:
-        data = json.loads((Path(__file__).resolve().parent.parent / "account.json")
-                          .read_text(encoding="utf-8"))
-        return (f"最多 {int(data['max_positions'])} 只 × 单只 {float(data['max_position_pct']):.0%}")
-    except (OSError, ValueError, KeyError, TypeError):
-        return "只数与单只上限见账户配置"
+    return "本页不计算账户仓位"
 
 
 def _hold_candidates(cards: list[Card], regimes: dict[str, dict],
@@ -815,6 +827,65 @@ def _weights_foot() -> str:
     return text + f"。权重依据见页面底部的表（第 {generation} 代）"
 
 
+def _review_panel(cards):
+    from .evolution import Evolution
+    from .freshness import recent
+    journal = Evolution().load_journal()
+    parts = ['<div class="desk-shortlist watch"><h4>新增与变化 · 深研名额独立计算</h4>']
+    for market in ("A", "HK"):
+        files = sorted((NOTE_DIR.parent / "_intake" / market).glob("*.json"))
+        if not files:
+            parts.append(f"<p>{market} 暂无扫描记录</p>")
+            continue
+        scan = json.loads(files[-1].read_text())
+        rows = scan["rows"]
+        fresh = [r for r in rows if r["new"] and r["reason"] in ("新立项", "无深研名额")]
+        summary = " · ".join(b["period"] + " " + str(b.get("hits", "—")) + " 条"
+                             + (f"（源覆盖 {b['coverage_pct']}%）" if b.get("coverage_pct") else "")
+                             for b in scan["batches"])
+        label = "首次记录" if not any(json.loads(p.read_text())["status"] == "完成"
+                                       for p in files[:-1]) else "新增"
+        status = scan["status"] if recent(scan["at"]) else "历史扫描"
+        parts.append(f'<p><b>{market} · {label} {len(fresh)} · 立项 {scan["counts"].get("新立项", 0)}</b>'
+                     f'<br>{_esc(scan["at"].replace("T", " "))} {_esc(status)} {_esc(" ".join(scan["errors"]))}</p>'
+                     f'<p class="muted">{_esc(summary)}</p>')
+        if fresh:
+            parts.append('<p>' + "　".join('<span style="display:inline-block">' +
+                         _esc(r["name"] + " " + r["code"]) + '</span>' for r in fresh) + '</p>')
+        parts.append('<details><summary style="cursor:pointer">候选与跳过原因 · '
+                     + str(len(rows)) + ' 条</summary>')
+        for row in rows:
+            parts.append("<p>" + _esc(" · ".join(str(row[k]) for k in
+                         ("code", "name", "notice", "event", "reason"))) + "</p>")
+        for batch in scan["batches"]:
+            for item in batch.get("missing", []):
+                parts.append("<p>" + _esc(item["code"] + " " + item["reason"]) + "</p>")
+            for why, n in batch.get("rejected", {}).items():
+                parts.append("<p>" + _esc(f"{why} · {n}") + "</p>")
+        parts.append("</details>")
+    parts.append('</div><div class="desk-promo"><h4>风险复查 · 仅供观察</h4>')
+    queue = []
+    for c in cards:
+        reasons = review_reasons(c)
+        if reasons:
+            key = 0 if any("冲突" in r or "失效" in r for r in reasons) else (
+                1 if any("到期" in r for r in reasons) else 2)
+            queue.append((key, c, reasons))
+    for i, (_, c, reasons) in enumerate(sorted(queue, key=lambda v: v[0])):
+        if i == 3:
+            parts.append(f'<details><summary style="cursor:pointer">其余 {len(queue)-3} 张</summary>')
+        parts.append('<p>' + _card_link(c, c.name) + ' · ' + _esc(" / ".join(reasons)) + '</p>')
+    if len(queue) > 3:
+        parts.append('</details>')
+    parts.append('</div><div class="desk-shortlist watch"><h4>历史表现 · 暂不评级</h4>')
+    for m in ("A", "HK"):
+        sample = [r for r in journal if r.market == m]
+        parts.append(f'<p>{m} · 清单 {len(sample)} 条 · {len(set(r.code for r in sample))} 家</p>')
+    parts.append('<p class="muted">重复观察不算独立样本。旧模拟含提前记账、漏单及短窗口偏差，'
+                 '未经原价和公司行动对账，收益与回撤封存。新样本按市场独立追踪 20 / 60 日。</p></div>')
+    return "".join(parts)
+
+
 def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int,
                active_count: int) -> str:
     """研究台视图：状态条 + 清单 + 持仓候选 + 全卡表。
@@ -829,15 +900,8 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
     all_down = bool(shortlist) and all(down_flags)
     down_names = sorted({_regime_name(entry.card.market, regimes)
                          for entry, low in zip(shortlist, down_flags) if low})
-    # 有没有任何因子在计分：全为 0 时清单没有先后之分，不能叫「推荐」
-    weights, _generation = current_weights()
-    ranked_by_score = any(weights.values())
+    stance_note = "AI 的研究许可只说明是否继续核查，不代表投资方向。"
     stances = [stance_group(entry.card) for entry in shortlist]
-    any_stance, grouped = any(stances), any(s > 0 for s in stances)
-    stance_note = ("行首是 AI 对辩的表态（▲ 正面 ▼ 负面 · 没表态），正面的排在前面、"
-                   "组内按代码顺序；这个先后同样没有经过历史检验，"
-                   "只是让你先看到模型明确看好的那几张。" if any_stance else "")
-
     sl_rows = []
     for index, entry in enumerate(shortlist, 1):
         card = entry.card
@@ -850,12 +914,8 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
         tag = ""
         if not all_down and down_flags[index - 1]:
             tag = '<span class="badge down">大盘下行，仅观察</span>'
-        if ranked_by_score:
-            lead = f'<div class="sl-rank">{index}</div>'
-        else:
-            # 没有名次：行首显示 AI 对辩的表态。写 1、2、3 会被读成先后顺序
-            mark, tone = {1: ("▲", "pos"), 0: ("·", "neu"), -1: ("▼", "neg")}[stances[index - 1]]
-            lead = f'<div class="sl-rank stance-{tone}">{mark}</div>'
+        label = {1: "续研", 0: "未判", -1: "暂缓"}[stances[index - 1]]
+        lead = f'<div class="sl-rank" style="width:42px;font-size:13px">{label}</div>'
         sl_rows.append(
             f'<div class="sl-row">{lead}'
             f'<div class="sl-info"><b>{_card_link(card, card.name)}</b>{tag}'
@@ -864,70 +924,11 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
             + (f'<span class="mono"> · {" ｜ ".join(quote)}</span>' if quote else "")
             + f'</div>'
             f'<div class="sl-why">{_esc(entry.plain)}</div></div>')
-    if not shortlist:
-        shortlist_html = ""
-    elif all_down:
-        shortlist_html = (
-            '<div class="desk-shortlist watch"><h4>👀 观察名单 · 大盘下行，本轮不出推荐</h4>'
-            + "".join(sl_rows)
-            + '<div class="desk-foot" style="text-align:left;padding-top:8px">'
-            + _esc("、".join(down_names)) + " 处于下行。系统的十三期检验显示这类票在下跌市里"
-            "跌得比大盘更多，所以这份清单只用来观察和准备，不是买入建议；"
-            "市场状态转出下行后自动恢复为推荐。卡片里 AI 的「可进持仓」只看了公司事实，没有考虑大盘。"
-            + stance_note
-            + "<br>" + _esc(_weights_foot()) + "</div></div>")
-    elif not ranked_by_score:
-        title = ("📋 过了质量门的卡片 · ▲ AI 对辩倾向正面的在前" if grouped
-                 else "📋 过了质量门的卡片（按代码顺序）")
-        shortlist_html = (
-            f'<div class="desk-shortlist watch"><h4>{title}</h4>'
-            + "".join(sl_rows)
-            + '<div class="desk-foot" style="text-align:left;padding-top:8px">'
-            "目前没有任何排序因子通过历史检验（依据见页面底部的权重表），"
-            "所以这份清单没有名次，也不出持仓候选：每只都要逐张看卡片。"
-            + stance_note
-            + "进出规则不变：证据充分、零阻塞才在清单里，降级或排除自动掉出。"
-            "<br>" + _esc(_weights_foot()) + "</div></div>")
-    else:
-        shortlist_html = (
-            '<div class="desk-shortlist"><h4>🎯 今日推荐 · 过了质量门的卡片里排最前的几只</h4>'
-            + "".join(sl_rows)
-            + '<div class="desk-foot" style="text-align:left;padding-top:8px">'
-            "进出规则：证据充分、零阻塞才进清单，降级或排除自动掉出。"
-            "得分 = 权重 × 信号；分数相同的按 AI 对辩的表态分组、再按代码顺序，名次不代表优先级。"
-            "<br>" + _esc(_weights_foot()) + "</div></div>")
-
-    candidates = _hold_candidates(cards, regimes) if ranked_by_score else []
-    if candidates:
-        rows = []
-        for entry in candidates:
-            card = entry.card
-            context = card.market_context or {}
-            checks = card.account_checks or []
-            gap = ("账户准入检查还没写（最坏情境/流动性/相关性）" if not checks
-                   else "账户准入检查已写")
-            quote = f"现价 {context['price']}" if context.get("price") else ""
-            rows.append(
-                f'<div class="promo-row"><div class="promo-name"><b>{_esc(card.name)}</b><br>'
-                f'<span class="muted mono">{_esc(card.market)} {_esc(card.code)}</span>'
-                + (f'<br><span class="mono">{_esc(quote)}</span>' if quote else "")
-                + f'</div><div class="promo-why">{_esc(entry.plain)}'
-                f'<br><span class="gap">还差：{_esc(gap)}；状态推进由你裁决</span></div></div>')
-        promo = ('<div class="desk-promo"><h4>持仓候选 · 清单里排最前的两只（所在市场不在下行）</h4>'
-                 + "".join(rows)
-                 + '<div class="desk-foot" style="text-align:left;padding-top:8px">'
-                 "这是研究推进顺序，不是买入指令</div></div>")
-    elif any(is_down(card, regimes) for card in cards if card.status in ("观察", "持仓研究")):
-        promo = ('<div class="desk-promo"><h4>持仓候选</h4>'
-                 '<p class="promo-none">大盘下行：暂停给出持仓候选。市场状态转出下行后恢复。</p></div>')
-    elif not ranked_by_score:
-        promo = ('<div class="desk-promo"><h4>持仓候选</h4>'
-                 '<p class="promo-none">还没有排序因子通过历史检验，所以不给「排最前的持仓候选」。'
-                 '清单里的每张卡都要逐张看完再决定。</p></div>')
-    else:
-        promo = ('<div class="desk-promo"><h4>持仓候选</h4>'
-                 '<p class="promo-none">当前没有同时满足「证据充分 + 零阻塞」的观察卡。</p></div>')
-
+    title = "观察名单 · 大盘下行，本轮不出推荐" if all_down else "过了质量门的卡片（按代码顺序）"
+    shortlist_html = ('<div class="desk-shortlist watch"><h4>' + title + '</h4>'
+                      + ("".join(sl_rows) or "目前没有通过全部检查的卡片。")
+                      + '<p class="muted">目前没有任何排序因子通过历史检验。' + stance_note
+                      + '自动调权已暂停。</p></div>')
     status_line = " ｜ ".join(regime_parts)
     return (
         '<div class="desk-shell">'
@@ -936,7 +937,7 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
         f'<div class="desk-status">{_esc(status_line)}<br>'
         f"<b>{ranked_count}</b> 张在册 · 活跃 <b>{active_count}</b> · "
         "非投资建议</div></div>"
-        f"{shortlist_html}{promo}{_desk_table(summaries)}"
+        f"{_review_panel(cards)}{shortlist_html}{_desk_table(summaries)}"
         + _weights_table()
         + '<div class="desk-foot">研究工具输出，非投资建议 · 数据：巨潮 / 同花顺 / 东财 / akshare'
         f" · {_esc(date.today().isoformat())}</div>"
@@ -1047,7 +1048,7 @@ _JS = """
     var view = root.querySelector(".view-xhs");
     var style = root.querySelector("style") ? root.querySelector("style").outerHTML : "";
     var doc = "<!doctype html>\\n<html lang=\\"zh-CN\\">\\n<head>\\n<meta charset=\\"utf-8\\">"
-      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+      + '<meta name="viewport" content="width=device-width, initial-scale=1">'
       // 这段脚本会原样进到线上页面里，不能拼出字面的标题标签（否则页面源码里
       // 会多出第二个标题，文档标题应只有 save_document 写的那一个）；导出文件
       // 自己的标题用拆开的字符串拼出来。

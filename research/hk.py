@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 import json
 import time
 from dataclasses import dataclass, field
@@ -391,7 +393,7 @@ def fetch_industry(code: str) -> str:
     cache_dir = Path.home() / ".cache" / "pickahkstock" / "hk_industry"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"{code}.txt"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             return cache_file.read_text(encoding="utf-8").strip()
         except OSError:
@@ -408,12 +410,17 @@ def fetch_industry(code: str) -> str:
 
 
 def discover(since_days: int = 60, limit: int = 20,
-             categories: tuple[str, ...] = (CATEGORY_ALERT,)) -> list[HkCandidate]:
+             categories: tuple[str, ...] = (CATEGORY_ALERT,), audit=None) -> list[HkCandidate]:
     end = date.today()
     start = end - timedelta(days=since_days)
     events = fetch_events(start, end, categories=categories)
     codes = sorted({e.code for e in events})
     quotes = fetch_snapshots([("HK", code) for code in codes])
+    if audit is not None:
+        audit["events"] = len(events)
+        audit["missing"] = [{"code": e.code, "reason": "创业板" if e.code.startswith(GEM_PREFIX)
+                             else "缺行情"} for e in events if e.code.startswith(GEM_PREFIX)
+                             or e.code not in quotes]
     return build_candidates(events, quotes)[:limit]
 
 
@@ -461,7 +468,7 @@ def fetch_financial_snapshot(report_date: str, page_size: int = 500,
     落盘缓存：第一次跑几分钟，之后是秒开。
     """
     cache_file = CACHE_DIR / f"RPT_HKF10_FN_MAININDICATOR_{report_date}.json"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             return json.loads(cache_file.read_text(encoding="utf-8"))
         except ValueError:
@@ -484,6 +491,9 @@ def fetch_financial_snapshot(report_date: str, page_size: int = 500,
         rows.extend(data)
         if len(data) < page_size:
             break
+    meta = payload.get("result") or {}
+    if int(meta.get("count") or 0) > len(rows) or int(meta.get("pages") or 0) > page:
+        raise HkError("港股财务快照截断")
     if rows:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")

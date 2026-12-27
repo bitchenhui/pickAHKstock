@@ -121,7 +121,7 @@ def load_snapshots() -> list[Snapshot]:
 
 
 def score(snapshots: list[Snapshot], price_series: dict[str, list[dict]],
-          holds=(20, 60), index_series: list[dict] | None = None) -> dict:
+          holds=(20, 60), index_series: list[dict] | dict | None = None) -> dict:
     """按快照时的状态分组，回看后续表现。
 
     price_series: {code: [{day, close, ...}]}，用前复权日线。
@@ -131,7 +131,7 @@ def score(snapshots: list[Snapshot], price_series: dict[str, list[dict]],
     这条不是形式：v4 的回测里就是因为对照组选错，结论直接读反过
     （见 docs/backtest-v4.md）。卡片检验集也会犯同样的错，所以基线是必需品。
     """
-    from .backtest import forward_return
+    from .backtest import aligned_return, forward_return
 
     rows: list[ScoreRow] = []
     for snapshot in snapshots:
@@ -142,7 +142,9 @@ def score(snapshots: list[Snapshot], price_series: dict[str, list[dict]],
             value = forward_return(series, snapshot.day, hold)
             setattr(row, f"return_{hold}", value)
             if value is not None and index_series:
-                benchmark = forward_return(index_series, snapshot.day, hold)
+                index = (index_series.get(snapshot.market, []) if isinstance(index_series, dict)
+                         else index_series if snapshot.market == "A" else [])
+                benchmark = aligned_return(series, index, snapshot.day, hold)
                 setattr(row, f"excess_{hold}",
                         None if benchmark is None else value - benchmark)
         rows.append(row)

@@ -54,14 +54,15 @@ python3 -m venv .venv
 PYTHONPYCACHEPREFIX=/tmp/pickahk-pycache .venv/bin/python -m unittest discover -s tests -v
 ```
 
-## 两条主线：推荐个股与分析个股
+## 研究队列与复核（2026-12-27）
 
-- **推荐个股**——汇总页顶部那份清单是「过了质量门的卡片」，**没有名次**：只按
-  AI 对辩的表态分组摆放（正面在前，组内按代码顺序；分组不计分，同样没有经过
-  历史检验。没有哪个排序因子通过了检验，原因见下面「当前状态」）。每张卡带
-  触发事件与方向、
-  巨潮原文链接、预告绝对额与变化幅度、**买不买得进**（一手金额占本金比例）、
-  分析师覆盖与预期，以及「下一步该做什么」。大盘下行时整份清单降级为观察名单。
+首页按市场展示扫描变化、未立项原因、风险复查和历史样本数。AI 对辩只标识研究许可，同分按市场和代码展示。分析师覆盖缺失独立标示。行情、成交额、风险扫描、财务或指数缺失与过期，失效和冲突提示，都会限制进入研究清单。时间门默认按 3 个自然日保守处理，长假可能多拦。港股单日成交额暂无法核验 20 日流动性。
+
+- `python -m research.cli discover-new` 默认并扫期末前 45 日至期末后 150 日的报告期。可指定 `--period YYYY-MM-DD` 或 `--market A|HK`。满员继续记录，深研席位按既有上限分配。每次运行见 `cards/_intake`，含首次记录、跳过原因、未完成状态与覆盖率。
+- `python -m research.observations` 按市场、首次观察日期与筛选结果对照 20 / 60 日表现。每家公司只计首次完整扫描，基准匹配真实进出日期，分母保留缺失。首批样本尚未成熟。此为描述统计，尚未进行规模、动量等匹配或聚类推断。预期仅用 `cards/_observations` 中严格早于公告的快照，使用 `research.observations.baseline` 查询。
+- 旧模拟存在提前记账、非交易日漏单、窗口及基准偏差，以下历史统计全部封存待复核。组合仍按复权价近似，缺公司行动独立账本。账户测算按输入顺序预留预算，按币种分池，已有持仓按成本估值。没有下单接口。
+- 手动选择发布工作流的 `render_only` 只重建已提交数据的页面，不代表行情或全部数据面健康。日常任务仍运行完整健康检查。版本见站点 `version.txt`。并发提交时停止发布，核对新版本后重新运行。回退应从最新 master 建分支，仅回退相应程序改动，保留后续卡片与日志并重新渲染。
+
 - **分析个股**——`deep-dive` 命令一键灌卡：行情快照、财务序列（A 股 THS／港股东财）、
   ATR 参考线与市场状态、分析师预期、资本轨迹与同业对照、行业共振（**港股共振
   从此也进工具链**，不再手工算）一次写进卡片；风险公告与治理（港股为经营回顾对比）
@@ -71,23 +72,13 @@ PYTHONPYCACHEPREFIX=/tmp/pickahk-pycache .venv/bin/python -m unittest discover -
   日志里记明是 AI 判断，人可以改、可以否决。`cards/` 里每只标的一张研究卡片：
   证据链、情景、反证、「我可能错在哪」、结构化判断，结论等级由证据推导。
 
-## 当前状态（2026-11-24 核查后）
+## 日常运行
 
-**清单没有名次，大盘下行时只作观察名单。** 汇总页顶部那份清单里的票是
-「过了质量门」的卡片（证据充分、零阻塞、进出得去），**没有名次**：只按 AI 对辩的
-表态分组摆放（▲ 正面在前，▼ 负面在后，组内按代码顺序），分组不计分，同样没有
-经过历史检验，只是为了先看到模型明确看好的那几张。原因见
-[docs/factor-validation.md](docs/factor-validation.md)：用 13 个报告期、3101 条样本
-检验，能检验的三个排序因子（相对强度、RSI、估值分位）六个检验项的置信区间
-**全部跨 0**，没有一项通过事先登记的规则；其余因子（AI 对辩、催化剂、盯价、
-股东增减持、成交量）没法用历史数据检验。所以权重全部是 0
-（`research/evolution.py` 里每个因子都写了依据，页面底部有同一张表）。
-沪深300 或恒生指数处于下行时，清单标题改为「观察名单」，不出持仓候选，
-单卡页也会提示「AI 的『可进持仓』没有考虑大盘」。
+生产清单冻结零权重，继续记录归因。历史研究见 [docs/factor-validation.md](docs/factor-validation.md)。
 
 **每天自动跑的流程**（`.github/workflows/publish-notebook.yml`）：发现新候选并
 立项（`discover-new`，每天最多 A 股 2 张、港股 1 张；在册卡片到 12 张、港股到 6 张
-就停。上限只数没降级的卡，降级的不占名额）→ 刷新每张卡的数据面（`deep-dive`，
+停止新增深研卡，扫描继续。上限只数没降级的卡，降级的不占名额）→ 刷新每张卡的数据面（`deep-dive`，
 每一面成功就落盘）→ AI 补判断（`auto-judge`）→ 多空对辩（`debate`：缺的补上，
 超过 3 天的重跑）→ 记录今日清单（`evolve`）→ 生成页面并发布 → **`health` 数据
 健康检查**，发现行情过期、RSI/成交量/估值/增减持缺失、或清单里的卡没有对辩、
@@ -202,7 +193,7 @@ PYTHONPYCACHEPREFIX=/tmp/pickahk-pycache .venv/bin/python -m unittest discover -
 .venv/bin/python -m research.cli industry A 603991 --period 2026-09-30            # 单只票的行业共振写进卡片
 .venv/bin/python -m research.cli card-snapshot                       # 给卡片打快照（卡片检验集起点）
 .venv/bin/python -m research.cli card-score                          # 回看：卡片状态 vs 后续 20/60 日
-.venv/bin/python -m research.cli evolve                                     # 进化闭环：记录本轮信号 → 到期回看 60 日 → 按证据调权重
+.venv/bin/python -m research.cli evolve                                     # 进化闭环：记录本轮信号 → 到期回看 60 日 → 归因留档，暂停调权
 .venv/bin/python scripts/factor_validation.py                              # 排序因子的历史检验（规则先写死），产出 docs/factor-validation.md
 .venv/bin/python -m research.cli health                                     # 数据健康检查：过期、缺数、或清单里的卡没有对辩时返回 1（云端流水线最后一步）
 .venv/bin/python -m research.cli board                              # 研究看板：谁该被研究（按优先级）

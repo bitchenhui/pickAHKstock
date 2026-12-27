@@ -1,23 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI 迭代进化：预测 → 跟踪 → 归因 → 调权 → 下一轮预测。
-
-这是简化版的在线学习：
-1. **预测日志**：每天清单生成时，记录每只票当时各因子的**原始信号**
-2. **结果跟踪**：满 60 个交易日后，对照实际收益与指数超额
-3. **因子归因**：哪个因子的正信号组真的比负信号组/中性组好
-4. **权重调整**：方向对的加权，方向反的减权，看不出的减半
-5. **循环**：shortlist 直接读这里的权重，所以调整会反映到下一轮排序
-
-权重的唯一来源是 DEFAULT_WEIGHTS（经历史检验定下的初始值）叠加
-evolution_state.json 里的历次调整。shortlist 用 得分 = 权重 × 原始信号，
-所以调权不需要改排序代码。
-
-诚实边界：
-- 首轮归因要等 60 个交易日（最早 2027-02）
-- 归因是最简单的分组均值比较，不做回归，保证可解释
-- 每轮每个因子最多调 0.5，且每组至少 15 条样本才动，防止小样本乱调
-- 每一代的调整原因都记在 history 里，可回退
-"""
+"""预测跟踪和到期归因。调权仅供离线实验，生产清单固定使用零权重。"""
 
 from __future__ import annotations
 
@@ -109,10 +91,10 @@ def _load_state() -> dict:
 
 
 def current_weights() -> tuple[dict[str, float], int]:
-    """排序该用的权重 = 初始权重 + 历次进化调整。返回 (权重, 代数)。"""
+    """线上权重固定为初始值，历史代数仅供审计。返回 (权重, 代数)。"""
     state = _load_state()
     weights = dict(DEFAULT_WEIGHTS)
-    weights.update({k: v for k, v in state["weights"].items() if k in weights})
+    # 既有实验状态只留档，线上默认不启用。
     return weights, state.get("generation", 0)
 
 
@@ -124,8 +106,7 @@ class Evolution:
 
     @property
     def weights(self) -> dict:
-        weights, _ = current_weights()
-        return weights
+        return {**DEFAULT_WEIGHTS, **self.state.get("weights", {})}
 
     @property
     def generation(self) -> int:
@@ -204,13 +185,8 @@ class Evolution:
             if entry_price <= 0:
                 continue
             ret = bars[entry + window]["close"] / entry_price - 1
-            idx_entry = next((i for i, bar in enumerate(index) if bar["day"] > pred.day), None)
-            idx_exit = max((i for i, bar in enumerate(index) if bar["day"] <= exit_day), default=None)
-            excess = None
-            if idx_entry is not None and idx_exit is not None and idx_exit >= idx_entry:
-                base = index[idx_entry]["close"]
-                if base > 0:
-                    excess = (index[idx_exit]["close"] / base - 1)
+            from .backtest import aligned_return
+            excess = aligned_return(bars, index, pred.day, window)
             outcomes.append(Outcome(
                 prediction=pred, return_pct=round(ret * 100, 2),
                 excess_pct=round((ret - excess) * 100, 2) if excess is not None else None))

@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from .card import CARD_DIR, Card, blocking, validate
 from .discover import Candidate, discover
 from .ths import KEY_SUBJECTS
+from .freshness import periods as open_periods
 from .workflow import render_markdown, scaffold
 
 
@@ -617,11 +618,12 @@ def _odds_screen(period: str, cap_min: float, cap_max: float, runup_max: float,
     if prefiltered:
         prefetch_prices(prefiltered, start, end)
     prices_map = {code: load_prices(code, start, end) for code in prefiltered}
-    hits = [hit for hit in evaluate(typed, snapshots, prices_map, cap_min=cap_min,
+    evaluated = evaluate(typed, snapshots, prices_map, cap_min=cap_min,
                                     cap_max=cap_max, runup_max=runup_max,
-                                    target_pe=target_pe) if hit.passes]
+                                    target_pe=target_pe)
+    hits = [hit for hit in evaluated if hit.passes]
     return {"rows": rows, "typed": typed, "snapshots": snapshots,
-            "prefiltered": prefiltered, "hits": hits}
+            "prefiltered": prefiltered, "hits": hits, "evaluated": evaluated}
 
 
 def cmd_odds(args: argparse.Namespace) -> int:
@@ -954,7 +956,10 @@ def cmd_evolve(args: argparse.Namespace) -> int:
     from .shortlist import build_shortlist
 
     evo = Evolution()
-    shortlist = build_shortlist(_load_all_cards())
+    from .observations import freeze
+    cards = _load_all_cards()
+    freeze(cards)
+    shortlist = build_shortlist(cards)
     today = date.today().isoformat()
     if shortlist:
         predictions = []
@@ -987,13 +992,7 @@ def cmd_evolve(args: argparse.Namespace) -> int:
                     print(f"  {name}: 样本少（正 {result['n_pos']}／负 {result['n_neg']}／中性 {result['n_neu']}）")
                 else:
                     print(f"  {name}: {result['status']}（{result['compare']} {result['diff']:+.2f}）")
-            adjusted = evo.adjust_weights(attribution)
-            if adjusted.get("adjusted"):
-                print(f"\n权重已调整到第 {adjusted['generation']} 代：")
-                for name, change in adjusted["changes"].items():
-                    print(f"  {name}: {change['from']} → {change['to']}（{change['why']}）")
-            else:
-                print("\n本轮没有需要调整的权重。")
+            print("只记录归因，未启用自动调权。")
     weights, generation = current_weights()
     print(f"\n当前权重（第 {generation} 代）：")
     for name, weight in weights.items():
@@ -1064,8 +1063,13 @@ def cmd_health(args: argparse.Namespace) -> int:
                 problems.append(f"{card.market} {card.code} {card.name}：估值分位{valuation or '缺失'}")
             if holders is None:
                 problems.append(f"{card.market} {card.code} {card.name}：股东增减持没取到")
-            if not scanned or date.fromisoformat(scanned) < cutoff:
+            if not _as_of_day(scanned) or _as_of_day(scanned) < cutoff:
                 problems.append(f"{card.market} {card.code} {card.name}：公告扫描停在 {scanned or '从未'}")
+        if card.market == "A":
+            for label, face in (("分析师", card.expectations), ("资本轨迹", card.capital)):
+                stamp = _as_of_day((face or {}).get("as_of"))
+                if not stamp or not cutoff <= stamp <= today:
+                    problems.append(f"{card.code} {label}抓取时间过期或缺失")
         in_list = passes_gate(card)
         debate_cell = "—"
         if in_list and check_debate:
@@ -1079,6 +1083,12 @@ def cmd_health(args: argparse.Namespace) -> int:
               f"{(f'{rsi:.0f}' if rsi is not None else '—'):>5}{(volume[:4] or '—'):>6}"
               f"{(valuation[:4] or '—'):>6}{('有' if holders is not None else '—'):>7}"
               f"{scanned:<12}{debate_cell:<8}{'在' if in_list else '不在'}")
+    for market in ("A", "HK"):
+        latest = max((CARD_DIR / "_intake" / market).glob("*.json"), default=None)
+        if latest:
+            scan = json.loads(latest.read_text())
+            if scan["status"] != "完成" or scan["at"][:10] < cutoff.isoformat():
+                problems.append(f"{market} 扫描异常 {scan['at']} {scan['errors']}")
     if problems:
         print(f"\n发现 {len(problems)} 处问题：")
         for line in problems:
@@ -1102,12 +1112,6 @@ def cmd_discover_new(args: argparse.Namespace) -> int:
     这一步以前是在云端用 grep 从命令输出里抠代码再去建卡：排不进发现层前几名
     的代码永远建不出卡，8 只候选天天重试、每天白跑四十多分钟。
     """
-    from .excluded import is_excluded
-    from .hk import blockers_of
-    from .hk import discover as hk_discover
-    from .odds import DEFAULT_CAP_MAX, DEFAULT_CAP_MIN, DEFAULT_RUNUP_MAX, DEFAULT_TARGET_PE
-    from .workflow import scaffold, scaffold_hk
-
     created: list[str] = []
     # 上限只数「在册」的卡（没降级、没淘汰）。降级的卡已经不在清单里，不该占着
     # 名额——按全部卡片数的话，卡片一满清单就只会缩、永远进不了新票。
@@ -1117,54 +1121,9 @@ def cmd_discover_new(args: argparse.Namespace) -> int:
     if parked >= PARKED_WARN:
         print(f"!! 降级/淘汰的卡片已有 {parked} 张：它们仍每天刷新、占流水线时间。"
               f"建议人工清理：把卡片移到 cards/_archive/（快照和预测日志里仍有记录）")
-    if len(active) >= args.max_cards:
-        print(f"在册卡片 {len(active)} 张，已不少于上限 {args.max_cards}，今天不自动立项。")
-        return 0
-    room = args.max_cards - len(active)
-    try:
-        data = _odds_screen(args.period, DEFAULT_CAP_MIN, DEFAULT_CAP_MAX,
-                            DEFAULT_RUNUP_MAX, DEFAULT_TARGET_PE)
-        order = {"扭亏": 0, "减亏": 1, "预增": 2}
-        ranked = sorted(data["hits"], key=lambda h: (order.get(h.inflection, 9), -(h.cap_at or 0)))
-        fresh = [hit.code for hit in ranked
-                 if not (CARD_DIR / f"A_{hit.code}.json").exists()
-                 and not is_excluded("A", hit.code)]
-        wanted = tuple(fresh[:min(args.a_limit, room)])
-        print(f"A 股：结构条件通过 {len(ranked)} 只，其中还没建卡的 {len(fresh)} 只，"
-              f"本次最多立项 {len(wanted)} 只")
-        if wanted:
-            candidates, _stats = discover(args.period, 90, 3, only_codes=wanted)
-            for candidate in candidates:
-                card = scaffold(candidate)
-                card.save()
-                created.append(f"A {candidate.code} {candidate.name}")
-            missing = [code for code in wanted if code not in {c.code for c in candidates}]
-            if missing:
-                print(f"A 股：{'、'.join(missing)} 不在可研究候选里（股价、成交额或市值不达标），未建卡")
-    except Exception as exc:
-        print(f"!! A 股发现新候选失败：{type(exc).__name__}: {exc}")
-    room -= len(created)
-    hk_cards = sum(1 for card in active if card.market == "HK")
-    try:
-        if room <= 0:
-            print(f"港股：在册卡片已到上限 {args.max_cards}，今天不自动立项")
-        elif hk_cards >= args.hk_max:
-            print(f"港股：在册港股卡片已有 {hk_cards} 张，达到上限 {args.hk_max}，今天不自动立项")
-        else:
-            candidates = hk_discover(since_days=60, limit=200)
-            # 只立「可投资性检查没有问题」的：股价过低、成交额过小、市值过大的都不自动立
-            investable = [c for c in candidates if not blockers_of(c)]
-            fresh = [c for c in investable
-                     if not (CARD_DIR / f"HK_{c.code}.json").exists() and not is_excluded("HK", c.code)]
-            allowed = min(args.hk_limit, room)
-            print(f"港股：近 60 天盈警/盈喜候选 {len(candidates)} 只，其中可投资性没问题的 "
-                  f"{len(investable)} 只、还没建卡的 {len(fresh)} 只，本次最多立项 {allowed} 只")
-            for candidate in fresh[:allowed]:
-                card = scaffold_hk(candidate)
-                card.save()
-                created.append(f"HK {candidate.code} {candidate.name}")
-    except Exception as exc:
-        print(f"!! 港股发现新候选失败：{type(exc).__name__}: {exc}")
+    from .intake import scan
+    for market in ([args.market] if getattr(args, "market", None) else ["A", "HK"]):
+        created.extend(scan(market, args, _load_all_cards(), CARD_DIR, _odds_screen, discover))
     for line in created:
         print(f"新立项 {line}（下一步会自动补数据与判断）")
     if not created:
@@ -1238,12 +1197,13 @@ def cmd_card_score(args: argparse.Namespace) -> int:
             start = date.fromisoformat(snapshot.day) - timedelta(days=40)
             price_series[snapshot.code] = load_prices(snapshot.code, start,
                                                       today + timedelta(days=10))
-    # 基准：同期沪深300。没有基准，「后续跌 3%」这件事没法判断好坏。
+    from .backtest import hk_index_bars
     first_day = min(date.fromisoformat(s.day) for s in snapshots)
-    index_series = index_bars(first_day - timedelta(days=40), today + timedelta(days=10))
+    index_series = {m: (hk_index_bars if m == "HK" else index_bars)(first_day, today)
+                    for m in {s.market for s in snapshots}}
     result = score(snapshots, price_series, index_series=index_series)
     print(f"快照 {len(result['rows'])} 个（快照日 {min(s.day for s in snapshots)} 起）"
-          f"｜基准：沪深300\n")
+          f"｜基准：A 沪深300 / HK 恒生指数\n")
     print(f"{'状态':>8s} {'n':>4s} {'可评':>4s} {'60日中位':>9s} {'60日胜率':>9s} "
           f"{'超额中位':>9s} {'跑赢':>6s}")
     for status, item in result["summary"].items():
@@ -1400,14 +1360,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_discover = sub.add_parser("discover", help="按经营变化发现候选")
-    p_discover.add_argument("--period", default="2026-09-30")
+    p_discover.add_argument("--period", default=open_periods()[0])
     p_discover.add_argument("--since-days", type=int, default=90)
     p_discover.add_argument("--limit", type=int, default=10)
     p_discover.set_defaults(func=cmd_discover)
 
     p_new = sub.add_parser("new", help="从候选生成卡片草稿")
     p_new.add_argument("--market", default="A", choices=("A", "HK"))
-    p_new.add_argument("--period", default="2026-09-30")
+    p_new.add_argument("--period", default=open_periods()[0])
     p_new.add_argument("--since-days", type=int, default=90)
     p_new.add_argument("--codes", default="", help="逗号分隔的代码；留空则取前 N 只")
     p_new.add_argument("--limit", type=int, default=3)
@@ -1444,7 +1404,7 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.set_defaults(func=cmd_expectations)
 
     p_rec = sub.add_parser("recommend", help="推荐清单：先看哪个、为什么、下一步做什么")
-    p_rec.add_argument("--period", default="2026-09-30", help="业绩预告的报告期")
+    p_rec.add_argument("--period", default=open_periods()[0], help="业绩预告的报告期")
     p_rec.add_argument("--since-days", type=int, default=90)
     p_rec.add_argument("--limit", type=int, default=10)
     p_rec.add_argument("--capital", type=float, default=0.0,
@@ -1480,7 +1440,8 @@ def main(argv: list[str] | None = None) -> int:
     p_evo.set_defaults(func=cmd_evolve)
 
     p_dn = sub.add_parser("discover-new", help="发现新候选并立项（每个市场每天最多几张）")
-    p_dn.add_argument("--period", default="2026-09-30", help="A 股业绩预告的报告期")
+    p_dn.add_argument("--market", choices=("A", "HK"))
+    p_dn.add_argument("--period", default="", help="A 股业绩预告的报告期")
     p_dn.add_argument("--a-limit", type=int, default=1, help="A 股每天最多新立几张卡")
     p_dn.add_argument("--hk-limit", type=int, default=1, help="港股每天最多新立几张卡")
     p_dn.add_argument("--max-cards", type=int, default=MAX_ACTIVE_CARDS,
@@ -1508,7 +1469,7 @@ def main(argv: list[str] | None = None) -> int:
     p_db.set_defaults(func=cmd_debate)
 
     p_odds = sub.add_parser("odds", help="高赔率候选：结构条件筛选 + 10x 需要什么为真")
-    p_odds.add_argument("--period", default="2026-09-30", help="业绩预告的报告期")
+    p_odds.add_argument("--period", default=open_periods()[0], help="业绩预告的报告期")
     p_odds.add_argument("--cap-min", type=float, default=30.0, help="公告日市值下限（亿）")
     p_odds.add_argument("--cap-max", type=float, default=150.0, help="公告日市值上限（亿）")
     p_odds.add_argument("--runup-max", type=float, default=0.8, help="公告前近一年涨幅上限")
@@ -1556,7 +1517,7 @@ def main(argv: list[str] | None = None) -> int:
     p_board.add_argument("--horizon", type=int, default=30, help="临近多少天算临近复核")
     p_board.add_argument("--new", action="store_true", help="附上发现层的新候选（待立项）")
     p_board.add_argument("--days", type=int, default=60, help="新候选的回看窗口")
-    p_board.add_argument("--period", default="2026-09-30", help="A 股新候选的报告期")
+    p_board.add_argument("--period", default=open_periods()[0], help="A 股新候选的报告期")
     p_board.add_argument("--limit", type=int, default=10, help="每个市场取几个新候选")
     p_board.set_defaults(func=cmd_board)
 

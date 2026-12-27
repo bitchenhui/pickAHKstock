@@ -225,6 +225,7 @@ class Card:
     # ---------- 序列化 ----------
     def to_dict(self) -> dict:
         data = asdict(self)
+        data.update(getattr(self, "_extensions", {}))
         data["derived_level"] = self.derived_level()
         return data
 
@@ -241,7 +242,10 @@ class Card:
         data["risks"] = [Risk(**r) for r in data.get("risks", [])]
         data["account_checks"] = [AccountCheck(**c) for c in data.get("account_checks", [])]
         data["log"] = [LogEntry(**l) for l in data.get("log", [])]
-        return cls(**data)
+        extra = {k: data.pop(k) for k in list(data) if k not in cls.__dataclass_fields__}
+        card = cls(**data)
+        card._extensions = extra
+        return card
 
     @property
     def path(self) -> Path:

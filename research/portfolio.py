@@ -82,6 +82,7 @@ class Trade:
 class PortfolioResult:
     name: str
     trades: list = field(default_factory=list)
+    ledger: list = field(default_factory=list)
     equity_curve: list = field(default_factory=list)   # [(day, equity)]
     cash_ratio: float = 0.0
     total_return: float = 0.0
@@ -188,8 +189,14 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
     events_by_day: dict[str, list[dict]] = {}
     for event in events:
         notice = str(event.get("NOTICE_DATE") or "")[:10]
-        if notice:
-            events_by_day.setdefault(notice, []).append(event)
+        code = str(event.get("SECURITY_CODE") or "").strip()
+        fill = next((b["day"] for b in price_series.get(code, [])
+                     if notice and b["day"] > notice and b["day"] in day_index
+                     and (b.get("close") or 0) > 0), None)
+        if fill:
+            events_by_day.setdefault(fill, []).append(event)
+        else:
+            result.notes.append(f"{code} {notice} 缺公告日期或无后续可成交日")
     # 同一天内按**发现层的排序**买（默认：预告绝对额降序），否则买到的只是
     # API 返回顺序决定的任意子集，组合结果无法归因于选股
     for day, items in events_by_day.items():
@@ -215,10 +222,15 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
     misses = []
     best_window = []
 
+    marks = {}
     for day in trading_days:
+        for trade in holdings:
+            close = closes[trade.code].get(day)
+            if close:
+                marks[trade.code] = close
         index = day_index[day]
         # 0) 先算当日权益：强制平仓需要按当日价格判断回撤
-        equity_open = cash + sum(h.shares * closes.get(h.code, {}).get(day, h.buy_price)
+        equity_open = cash + sum(h.shares * marks[h.code]
                                  for h in holdings)
         if config.force_exit_on_drawdown and holdings and peak > 0:
             if 1 - equity_open / peak >= config.max_drawdown:
@@ -280,15 +292,12 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
         todays = events_by_day.get(day, [])
         for event in todays:
             code = str(event.get("SECURITY_CODE") or "").strip()
-            series = price_series.get(code) or []
-            bar = next((b for b in series if b["day"] > day), None)
-            if not bar:
-                continue
+            notice = str(event["NOTICE_DATE"])[:10]
             if len(holdings) >= config.max_positions:
                 continue
             if any(h.code == code for h in holdings):
                 continue          # 同一只在持仓中不重复建仓（多期预告会重复出现）
-            equity = cash + sum(h.shares * closes.get(h.code, {}).get(day, h.buy_price)
+            equity = cash + sum(h.shares * marks[h.code]
                                 for h in holdings)
             if equity <= 0:
                 continue
@@ -309,32 +318,39 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
                 # 建仓当日的市场状态（只用到当日之前的数据）
                 from .regime import regime_at
 
-                state = regime_at(index_bars, day)
+                state = regime_at(index_bars, notice)
                 if state.down:
                     budget *= config.regime_factor
                     result.scaled_by_regime += 1
-            price = bar["close"] * (1 + config.slippage)
+            price = closes[code][day] * (1 + config.slippage)
             shares = int(budget // (price * config.lot_size)) * config.lot_size
             if shares <= 0:
                 result.skipped_unaffordable += 1
                 continue
             notional = price * shares
             fee = _fee(notional, config, "buy")
-            if notional + fee > cash:
+            while shares > 0 and notional + fee > cash - equity * config.cash_floor_pct:
+                shares -= config.lot_size
+                notional = price * shares
+                fee = _fee(notional, config, "buy")
+            if shares <= 0:
                 result.skipped_unaffordable += 1
                 continue
+            marks[code] = closes[code][day]
             cash -= notional + fee
             result.fee_total += fee
             result.turnover += notional
             # 成交发生在公告次日（T+1），持仓期要从**成交日**起算，
             # 不是从公告日起算——否则持有期会短一天
-            holdings.append(Trade(code=code, buy_day=bar["day"], signal_day=day,
+            holdings.append(Trade(code=code, buy_day=day, signal_day=notice,
                                   buy_price=round(price, 4), shares=shares, fees=fee))
 
         # 3) 记净值
-        equity = cash + sum(h.shares * closes.get(h.code, {}).get(day, h.buy_price)
+        equity = cash + sum(h.shares * marks[h.code]
                             for h in holdings)
         equity_curve.append((day, equity))
+        result.ledger.append({"day": day, "cash": round(cash, 2), "equity": round(equity, 2),
+                              "positions": {h.code: (h.shares, marks[h.code]) for h in holdings}})
         cash_sum += cash
         peak = max(peak, equity)
         if peak > 0:
@@ -351,7 +367,7 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
     result.win_rate = (sum(1 for t in closed if t.pnl > 0) / len(closed)) if closed else 0.0
 
     # 错过率：每个事件窗口里表现最好的标的，是否被组合买过
-    bought = {t.code for t in result.trades}
+    bought = {(t.code, t.signal_day) for t in result.trades}
     for event in events:
         code = str(event.get("SECURITY_CODE") or "").strip()
         notice = str(event.get("NOTICE_DATE") or "")[:10]
@@ -359,7 +375,7 @@ def simulate(events: list[dict], price_series: dict[str, list[dict]],
         value = forward_return(series, notice, config.hold_days)
         if value is None:
             continue
-        best_window.append((value, code, code in bought))
+        best_window.append((value, code, (code, notice) in bought))
     if best_window:
         best_window.sort(reverse=True)
         top_third = best_window[:max(1, len(best_window) // 3)]
@@ -416,7 +432,7 @@ def run_portfolio_test(periods=("2025-06-30", "2025-12-31", "2026-03-31", "2026-
 
     notices = [str(e.get("NOTICE_DATE") or "")[:10] for e in events]
     notices = [n for n in notices if n]
-    start = date.fromisoformat(min(notices)) - __import__("datetime").timedelta(days=40)
+    start = date.fromisoformat(min(notices)) - __import__("datetime").timedelta(days=180)
     end = date.fromisoformat(max(notices)) + __import__("datetime").timedelta(days=config.hold_days + 30)
     index = index_bars(start, end)
     trading_days = [bar["day"] for bar in index]

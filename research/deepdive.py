@@ -110,7 +110,14 @@ def fill_quote(card: Card) -> dict:
 def fill_expectations(card: Card):
     """分析师预期写进卡片（THS 盈利预测 + 东财研报；接口只覆盖 A 股）。"""
     expectation = fetch_expectations(card.code, card.name, card.market)
-    card.expectations = expectation.to_dict()
+    data = expectation.to_dict()
+    if card.market == "A" and any("取不到" in note for note in data.get("notes", [])):
+        raise RuntimeError("预期来源不完整，保留上次结果")
+    card.expectations = data
+    card.expectations["as_of"] = date.today().isoformat()
+    if card.market == "A" and data.get("eps_forecast"):
+        from .analysts import snapshot
+        snapshot(card.code, card.name, card.market, expectation=expectation)
     return expectation
 
 
@@ -124,6 +131,10 @@ def fill_context(card: Card):
     capital_data["fcf_label"] = amount_label(capital.fcf_at())
     capital_data["construction_label"] = (capital.construction[0] if capital.construction else "—")
     capital_data["fixed_assets_label"] = (capital.fixed_assets[0] if capital.fixed_assets else "—")
+    if capital.periods:
+        capital_data["as_of"] = date.today().isoformat()
+    elif card.market == "A":
+        raise RuntimeError("资本轨迹缺失")
     card.capital = capital_data
     card.peers = peers.to_dict()
     return capital, peers
@@ -150,11 +161,11 @@ def fill_industry(card: Card, period: str = "", threshold: float = 30.0,
     peers 来自港股 120 天披露窗口（池子小，判不了就照实写「单点不可辨」）。
     """
     if card.market == "HK":
-        candidates = hk_discover(since_days=120)
+        candidates = hk_discover(since_days=120, limit=None)
         peers = [{"code": c.code, "name": c.name, "direction": c.direction}
                  for c in candidates]
         context = hk_resonance(card.code, peers, days=120)
-        card.industry_context = context
+        card.industry_context = dict(context, exclude_self=True)
         return context
     period = period or _infer_period(card)
     if not period:
@@ -164,7 +175,7 @@ def fill_industry(card: Card, period: str = "", threshold: float = 30.0,
         raise RuntimeError(f"{period} 报告期没有取到预告数据")
     resonance = co_occurrence(card.code, rows, report_period=period,
                               threshold=threshold, level=level, name=card.name)
-    card.industry_context = resonance.to_dict()
+    card.industry_context = dict(resonance.to_dict(), exclude_self=True)
     return resonance
 
 
@@ -208,6 +219,7 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
         except Exception as exc:      # 每面独立成败，一个接口不拖垮其余
             result.steps.append(Step(face, "fail", f"{type(exc).__name__}: {exc}"))
             return None
+        card.market_context.setdefault("refreshed", {})[face] = date.today().isoformat()
         elapsed = time.monotonic() - started
         result.steps.append(Step(face, "ok", f"{elapsed:.0f}s" if elapsed >= 5 else ""))
         persist()

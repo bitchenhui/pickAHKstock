@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 import json
 import time
 from dataclasses import dataclass, field
@@ -83,17 +85,20 @@ def fetch_ths_eps_forecast(code: str) -> list[dict]:
     return rows
 
 
-def fetch_reports(code: str, begin: str = "2026-01-01", end: str = "2026-12-31",
+def fetch_reports(code: str, begin: str = "", end: str = "",
                   page_size: int = 20) -> list[dict]:
     """东方财富研报：评级、目标价、EPS 预测。"""
+    from datetime import timedelta
+    end = end or date.today().isoformat()
+    begin = begin or (date.fromisoformat(end) - timedelta(days=365)).isoformat()
     params = {"cb": "", "industryCode": "*", "pageSize": str(page_size), "pageNo": "1",
               "beginTime": begin, "endTime": end, "qType": "0", "code": code, "_": str(int(time.time() * 1000))}
     try:
         response = requests.get(REPORT_API, headers=HEADERS, params=params, timeout=20)
         response.raise_for_status()
         payload = response.json()
-    except (requests.RequestException, ValueError):
-        return []
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError("研报接口未返回有效数据") from exc
     rows = []
     for item in (payload.get("data") or []):
         rows.append({
@@ -111,7 +116,7 @@ HISTORY_DIR = CACHE_DIR / "history"
 
 
 def snapshot(code: str, name: str = "", market: str = "A",
-             day: str | None = None) -> dict:
+             day: str | None = None, expectation=None) -> dict:
     """给分析师预期打一个历史快照。
 
     预期变化是**独立于业绩预告**的事件源：公司说好是一件事，分析师上修/下修
@@ -119,7 +124,7 @@ def snapshot(code: str, name: str = "", market: str = "A",
     快照，快照攒够了就能算「预期修正」。
     """
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-    expectation = fetch(code, name, market)
+    expectation = fetch(code, name, market) if expectation is None else expectation
     day = day or date.today().isoformat()
     payload = {"day": day, "code": code, "name": expectation.name or name,
                "coverage": expectation.coverage,
@@ -127,6 +132,8 @@ def snapshot(code: str, name: str = "", market: str = "A",
                "latest_rating": expectation.latest_rating,
                "target_price": expectation.target_price}
     path = HISTORY_DIR / f"{market}_{code}_{day}.json"
+    if path.exists():
+        return json.loads(path.read_text())
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return payload
 
@@ -180,9 +187,11 @@ def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
     """取一家公司的分析师预期。取不到就返回空壳，并记下原因——「无人覆盖」是信息。"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"{market}_{code}.json"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if not (data.get("eps_forecast") or data.get("ratings")):
+                raise ValueError("空结果不可复用")
             return Expectation(code=code, name=data.get("name", name), market=market,
                                eps_forecast=data.get("eps_forecast", []),
                                report_count=data.get("report_count", 0),
@@ -215,7 +224,7 @@ def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
     except Exception as exc:
         expectation.notes.append(f"东财研报取不到：{type(exc).__name__}")
     if not expectation.eps_forecast and not expectation.ratings:
-        expectation.notes.append("无机构覆盖：预期这条证据缺失，不等于基本面差")
+        expectation.notes.append("未取得机构覆盖数据：预期这条证据缺失，不等于基本面差")
     cache_file.write_text(json.dumps(expectation.to_dict(), ensure_ascii=False, indent=2),
                           encoding="utf-8")
     return expectation

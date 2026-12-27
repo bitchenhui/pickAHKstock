@@ -219,7 +219,7 @@ def load_prices(code: str, start: date, end: date, count: int = 400) -> list[dic
         return []
     memory = _PRICE_MEM.get(code)
     if memory and _covers(memory, start, end):
-        return memory
+        return [b for b in memory if start.isoformat() <= b["day"] <= end.isoformat()]
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"prices_{code}.json"
     cached: list[dict] = []
@@ -232,7 +232,7 @@ def load_prices(code: str, start: date, end: date, count: int = 400) -> list[dic
             cached = []
     if _covers(cached, start, end):
         _PRICE_MEM[code] = cached
-        return cached
+        return [b for b in cached if start.isoformat() <= b["day"] <= end.isoformat()]
 
     bars = _fetch_tencent(symbol_for(code), start, end, count)
     if bars is None:
@@ -250,7 +250,8 @@ def load_prices(code: str, start: date, end: date, count: int = 400) -> list[dic
         cache_file.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
         _PRICE_MEM[code] = merged
     else:
-        PRICE_MISSES.append(code)
+        if code not in PRICE_MISSES:
+            PRICE_MISSES.append(code)
     time.sleep(0.15)   # 行情源都有限流，别把请求打太快
     return window
 
@@ -495,7 +496,9 @@ def forward_return(prices: list[dict], buy_after: str, hold_days: int) -> float 
     entry = prices[start]["close"]
     if entry <= 0:
         return None
-    end = min(start + hold_days, len(prices) - 1)
+    end = start + hold_days
+    if end >= len(prices):
+        return None
     if end <= start:
         return None
     exit_price = prices[end]["close"]
@@ -542,7 +545,7 @@ def index_bars(start: date, end: date) -> list[dict]:
     腾讯的指数 K 线接口对区间与复权参数比较挑剔（某些区间会返回非 JSON），
     所以依次尝试几个写法，取到就用；结果落盘缓存。
     """
-    cache_file = CACHE_DIR / f"index_{start.isoformat()}_{end.isoformat()}.json"
+    cache_file = CACHE_DIR / f"index_300_{start.isoformat()}_{end.isoformat()}.json"
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -551,7 +554,7 @@ def index_bars(start: date, end: date) -> list[dict]:
         except ValueError:
             pass
     variants = [
-        ("sh000300", "qfq"), ("sh000300", ""), ("sz399300", "qfq"), ("sz399001", "qfq"),
+        ("sh000300", "qfq"), ("sh000300", ""), ("sz399300", "qfq"),
     ]
     out: list[dict] = []
     for symbol, adjust in variants:
@@ -644,20 +647,18 @@ def hk_index_bars(start: date, end: date) -> list[dict]:
     return out
 
 
-def _window_return(bars: list[dict], start_after: str, hold_days: int) -> float | None:
-    if not bars:
+_window_return = forward_return
+
+def aligned_return(prices, benchmark, after, hold):
+    """基准必须覆盖个股实际买入和退出日。停牌期间不挪用其他日期。"""
+    start = next((i for i, b in enumerate(prices) if b["day"] > after), None)
+    if start is None or hold <= 0 or start + hold >= len(prices):
         return None
-    start = None
-    for index, bar in enumerate(bars):
-        if bar["day"] > start_after:
-            start = index
-            break
-    if start is None:
-        return None
-    end = min(start + hold_days, len(bars) - 1)
-    if end <= start or bars[start]["close"] <= 0:
-        return None
-    return (bars[end]["close"] / bars[start]["close"]) - 1
+    levels = {b["day"]: b["close"] for b in benchmark}
+    a, b = (levels.get(prices[i]["day"]) for i in (start, start + hold))
+    if a and b and a > 0 and b > 0:
+        return b / a - 1
+    return None
 
 
 def _bootstrap_median_diff(strong: list, control: list, rounds: int = 2000,
@@ -746,7 +747,7 @@ def _compare(prepared: list[tuple[dict, date, list]], threshold: float,
         bucket = "强预告组" if strong else "非强预告（对照）"
         groups[bucket].returns.append(value)
         if index:
-            benchmark = _window_return(index, notice.isoformat(), hold_days)
+            benchmark = aligned_return(prices, index, notice.isoformat(), hold_days)
             if benchmark is not None:
                 groups[bucket].excesses.append(value - benchmark)
     stats = {name: group.stats() for name, group in groups.items()}

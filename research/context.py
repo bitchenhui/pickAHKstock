@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -138,7 +140,7 @@ def fetch_capital(code: str, periods: int = 6) -> CapitalTrack:
     """资本开支、经营现金流、在建工程与固定资产（最近若干期）。"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"capital_{code}.json"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
             if data:

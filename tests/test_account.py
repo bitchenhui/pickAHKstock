@@ -5,28 +5,31 @@ from tempfile import TemporaryDirectory
 
 from research.account import (Account, AccountError, Position, plan_for,
                             portfolio_plan, price_of)
-from research.card import Card, CounterCase, Evidence, FinancialTrack, Scenario
+from research.card import Risk, Catalyst, Card, CounterCase, Evidence, FinancialTrack, Scenario
 
 DAY = "2026-10-28"
 
 
 def research_card(code="002132", name="恒星科技", status="持仓研究", price=3.51,
                   stop=3.24, checks=(("交易权限", "通过"), ("整手金额", "通过")),
-                  sector="") -> Card:
-    return Card(
+                  sector="测试行业") -> Card:
+    from fresh_card import fresh
+    return fresh(Card(
         market="A", code=code, name=name, status=status,
         view="测试用卡片", horizon="测试",
         evidence=[Evidence(id="E1", claim="c", kind="披露", publisher="p", title="t",
                            published="2026-10-15", url="http://x/y.PDF", status="已核实")],
         scenarios=[Scenario(name=n, narrative="n", drivers=["d"]) for n in ("基准", "乐观", "失败")],
-        counter=CounterCase(strongest_failure="具体失败机制：价格回落导致毛利转负，阈值低于 3.2 元"),
+        risks=[Risk("需求", mechanism="需求减少")],
+        catalysts=[Catalyst("复查", "2099-01-01")],
+        counter=CounterCase(exit_trigger="需求回落", where_wrong="供给过量", strongest_failure="具体失败机制：价格回落导致毛利转负，阈值低于 3.2 元"),
         invalidation=["2026 年报扣非为负"],
         market_context={"price": price, "stop_reference": stop, "sector": sector},
         account_checks=[type("C", (), {"name": n, "result": r, "note": "", "source": ""})()
                         for n, r in checks],
         financials=FinancialTrack(path="已盈利", source="http://x", periods=["a", "b", "c", "d"],
                                   recurring_judgment="j", cyclical_judgment="k"),
-        created=DAY, updated=DAY)
+        created=DAY, updated=DAY))
 
 
 class AccountTests(unittest.TestCase):
@@ -70,7 +73,7 @@ class AccountTests(unittest.TestCase):
     def test_position_sizing_respects_risk_and_lot(self):
         account = self.account(capital_cny=100000, risk_per_trade=0.01, max_position_pct=0.2)
         plan = plan_for(research_card(price=10.0, stop=9.0), account)
-        self.assertEqual(plan.action, "可加仓")
+        self.assertEqual(plan.action, "模拟上限")
         self.assertEqual(plan.shares % 100, 0)
         # 单笔风险 1000 元 / 每手风险 100 元 = 10 手；单只上限 20% / 1000 元一手 = 20 手
         self.assertEqual(plan.lots, 10)

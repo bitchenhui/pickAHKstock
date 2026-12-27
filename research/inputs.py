@@ -135,7 +135,13 @@ def volume_trend(code: str, market: str = "A") -> dict:
         bars = [bar for bar in fetch_daily_history(code, [today.year - 1, today.year])
                 if bar.get("volume")]
     except Exception:
-        return {}
+        bars = []
+    if not bars:
+        from .execution import raw_bars
+        try:
+            bars = raw_bars(code, today)
+        except Exception:
+            return {}
     if len(bars) < 60:
         return {}
     volumes = [float(bar["volume"]) for bar in bars]

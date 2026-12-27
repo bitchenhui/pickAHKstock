@@ -127,7 +127,7 @@ def fetch_daily_history(code: str, years: list[int]) -> list[dict]:
 
 
 def atr(bars: list[dict], period: int = 14) -> float | None:
-    """Wilder 口径 ATR（真实波幅均值），用于给出波动参考。
+    """简单均值 ATR（真实波幅均值），用于给出波动参考。
 
     这是**参考线**，不是止损保证：跳空、停牌、涨跌停都可能让参考价无法成交。
     """

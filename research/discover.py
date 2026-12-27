@@ -157,7 +157,7 @@ def build_candidates(forecasts: list[Forecast], snapshots: dict[str, Snapshot],
     for forecast in forecasts:
         if forecast.forecast_type not in GOOD_FORECAST_TYPES:
             continue
-        if forecast.code not in explicit and (
+        if forecast.code not in explicit and forecast.forecast_type != "扭亏" and (
                 forecast.change_lower is None or forecast.change_lower < MIN_CHANGE_PCT):
             continue
         if (min_amount and forecast.amount_lower is not None
@@ -296,7 +296,7 @@ def discover(report_period: str, since_days: int = 90, limit: int = 15,
     forecasts = rows_to_forecasts(rows, report_period)
     if not forecasts:
         raise DiscoveryError(f"{report_period} 没有取到业绩预告数据")
-    codes = sorted({f.code for f in forecasts})
+    codes = sorted(set(only_codes) or {f.code for f in forecasts if f.forecast_type in GOOD_FORECAST_TYPES})
     snapshots = fetch_snapshots([("A", code) for code in codes])
     # 原文窗口由**报告期**推导：业绩预告的公告日集中在报告期后 1–4 个月
     # （年报预告在次年 1 月、中报预告在 7 月）。若按「今天往前 since_days 天」
@@ -305,7 +305,7 @@ def discover(report_period: str, since_days: int = 90, limit: int = 15,
     start = period_end - timedelta(days=45)
     end = min(today, period_end + timedelta(days=150))
     # 巨潮按证券代码倒序返回，页数不够会漏掉后段代码的候选；这里取够页数再匹配原文
-    announcements = fetch_announcements("业绩", start, end,
+    announcements = [] if only_codes else fetch_announcements("业绩", start, end,
                                         max_pages=30, title_must=FORECAST_TITLES)
     candidates, stats = build_candidates(forecasts, snapshots, announcements,
                                          min_amount, capital, position_pct,
@@ -322,8 +322,9 @@ def discover(report_period: str, since_days: int = 90, limit: int = 15,
 
 
 def main() -> None:
+    from .freshness import periods
     parser = argparse.ArgumentParser(description="按经营变化发现研究候选")
-    parser.add_argument("--period", default="2026-09-30", help="报告期，如 2026-09-30")
+    parser.add_argument("--period", default=periods()[0], help="报告期，如 2026-09-30")
     parser.add_argument("--since-days", type=int, default=90)
     parser.add_argument("--limit", type=int, default=15)
     args = parser.parse_args()
@@ -345,7 +346,7 @@ def main() -> None:
         return
     print(f"候选 {len(candidates)} 只（报告期 {args.period}，按预告绝对额排序，仅为研究顺序）")
     print(f"已剔除低基数噪音（预告净利润下限 < {MIN_FORECAST_AMOUNT / 1e8:.2f} 亿）："
-          f"{stats.get('dropped_small_amount', 0)} 条")
+          f"{stats.get('small_amount', 0)} 条")
     print()
     for c in candidates:
         cap = f"{c.market_cap / 1e8:.0f}亿" if c.market_cap else "—"

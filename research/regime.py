@@ -63,12 +63,12 @@ def regime_at(bars: list[dict], day: str) -> MarketRegime:
     result = MarketRegime(day=day)
     visible = [bar for bar in bars if str(bar.get("day")) <= str(day)]
     closes = [bar["close"] for bar in visible if bar.get("close")]
-    if len(closes) < CHANGE_WINDOW + 2:
+    if len(closes) < MA_WINDOW:
         result.note = "指数日线不足，状态未知"
         return result
     result.day = str(visible[-1]["day"])
     result.close = closes[-1]
-    window = closes[-MA_WINDOW:] if len(closes) >= MA_WINDOW else closes
+    window = closes[-MA_WINDOW:]
     result.ma60 = sum(window) / len(window)
     result.change_20d = closes[-1] / closes[-CHANGE_WINDOW - 1] - 1
     if (result.change_20d <= DOWN_MOVE
@@ -88,7 +88,7 @@ def market_regime(as_of: date | None = None, market: str = "A") -> MarketRegime:
     并未在港股事件池上单独验证，caveat 里如实标注。
     """
     as_of = as_of or date.today()
-    start = as_of - timedelta(days=int(MA_WINDOW * 1.6) + 20)
+    start = as_of - timedelta(days=180)
     index_name = "沪深300" if market == "A" else "恒生指数"
     bars = index_bars(start, as_of) if market == "A" else hk_index_bars(start, as_of)
     result = MarketRegime(index=index_name,
@@ -97,12 +97,12 @@ def market_regime(as_of: date | None = None, market: str = "A") -> MarketRegime:
         result.note = f"{index_name} 日线不足，状态未知"
         return result
     closes = [bar["close"] for bar in bars if bar.get("close")]
-    if len(closes) < CHANGE_WINDOW + 2:
+    if len(closes) < MA_WINDOW:
         result.note = f"{index_name} 日线不足，状态未知"
         return result
     result.day = bars[-1]["day"]
     result.close = closes[-1]
-    window = closes[-MA_WINDOW:] if len(closes) >= MA_WINDOW else closes
+    window = closes[-MA_WINDOW:]
     result.ma60 = sum(window) / len(window)
     result.change_20d = closes[-1] / closes[-CHANGE_WINDOW - 1] - 1
     # 判下行要两个条件之一：20 日跌幅超过 8%，或者已经跌破 60 日均线且在走弱。

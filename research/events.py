@@ -4,7 +4,7 @@ Eastmoney data-center forecasts (structured magnitude). 两者都只做读取与
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 
 import requests
 
@@ -96,7 +96,8 @@ def fetch_stock_announcements(code: str, start: date, end: date,
     if not org_id:
         return []
     results: list[Announcement] = []
-    for page in range(1, 6):
+    max_pages = 5
+    for page in range(1, max_pages + 1):
         params = {"pageNum": page, "pageSize": 30, "column": "szse", "tabName": "fulltext",
                   "stock": f"{code},{org_id}", "searchkey": "", "secid": "", "plate": "",
                   "category": "", "trade": "", "seDate": f"{start}~{end}",
@@ -109,6 +110,12 @@ def fetch_stock_announcements(code: str, start: date, end: date,
         except (requests.RequestException, ValueError) as exc:
             raise EventError(f"个股公告获取失败 {code}：{exc}") from exc
         items = payload.get("announcements") or []
+        total = int(payload.get("totalAnnouncement") or 0)
+        if (page == max_pages or len(items) < 30) and (
+                total > (page - 1) * 30 + len(items) or payload.get("hasMore")):
+            import warnings
+            warnings.warn(f"巨潮公告不完整，读取至第 {page} 页，服务端总数 {total}")
+            raise EventError("个股公告截断，保留上次扫描")
         if not items:
             break
         for item in items:
@@ -120,7 +127,7 @@ def fetch_stock_announcements(code: str, start: date, end: date,
                 code=str(item.get("secCode") or code).strip(),
                 name=str(item.get("secName") or "").strip(),
                 title=_clean(str(item.get("announcementTitle") or "")),
-                published=datetime.fromtimestamp(stamp / 1000, tz=timezone.utc).date(),
+                published=datetime.fromtimestamp(stamp / 1000, tz=timezone(timedelta(hours=8))).date(),
                 url=(CNINFO_PDF + adjunct) if adjunct else "",
                 category="个股公告"))
         if len(items) < 30:
@@ -150,6 +157,12 @@ def fetch_announcements(searchkey: str, start: date, end: date, max_pages: int =
         except (requests.RequestException, ValueError) as exc:
             raise EventError(f"巨潮公告获取失败（{searchkey}）：{exc}") from exc
         items = payload.get("announcements") or []
+        total = int(payload.get("totalAnnouncement") or 0)
+        if (page == max_pages or len(items) < 30) and (
+                total > (page - 1) * 30 + len(items) or payload.get("hasMore")):
+            import warnings
+            warnings.warn(f"巨潮公告不完整，读取至第 {page} 页，服务端总数 {total}")
+
         if not items:
             break
         for item in items:
@@ -161,7 +174,7 @@ def fetch_announcements(searchkey: str, start: date, end: date, max_pages: int =
                 continue
             if any(word in title for word in title_exclude):
                 continue
-            published = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc).date()
+            published = datetime.fromtimestamp(stamp / 1000, tz=timezone(timedelta(hours=8))).date()
             adjunct = item.get("adjunctUrl") or ""
             results.append(Announcement(
                 code=str(item.get("secCode") or "").strip(),

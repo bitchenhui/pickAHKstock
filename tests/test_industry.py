@@ -24,7 +24,7 @@ class CoOccurrenceTests(unittest.TestCase):
     def test_same_direction_peers_mean_industry_resonance(self):
         """同业全部同向 → 行业共振。"""
         rows = [_row("600001", 80.0), _row("600002", 120.0), _row("600003", 60.0),
-                _row("600005", -40.0), _row("600006", 30.0), _row("600007", 20.0)]
+                _row("600004", 50.0), _row("600005", -40.0), _row("600006", 30.0), _row("600007", 20.0)]
         res = self._run("600001", rows)
         self.assertEqual(res.industry, "半导体")
         self.assertEqual(res.peers_with_forecast, 3)
@@ -34,18 +34,18 @@ class CoOccurrenceTests(unittest.TestCase):
 
     def test_opposite_direction_peers_mean_company_specific(self):
         """同业方向相反 → 公司特有。"""
-        rows = [_row("600001", 80.0), _row("600002", -50.0), _row("600003", -20.0),
+        rows = [_row("600001", 80.0), _row("600002", -50.0), _row("600003", -20.0), _row("600004", -60.0),
                 _row("600005", 10.0), _row("600006", 20.0), _row("600007", 30.0)]
         res = self._run("600001", rows)
         self.assertEqual(res.verdict, "公司特有")
-        self.assertEqual(res.peers_same_sign, 1)
+        self.assertEqual(res.peers_same_sign, 0)
 
     def test_too_few_peers_is_undecidable(self):
         """同行业样本太少 → 明说判不了，不硬下结论。"""
         rows = [_row("600001", 80.0), _row("600005", 10.0), _row("600006", 20.0)]
         res = self._run("600001", rows)
         self.assertEqual(res.verdict, "单点不可辨")
-        self.assertIn("1 家", res.note)
+        self.assertIn("0 家", res.note)
 
     def test_company_not_in_pool(self):
         res = self._run("600999", [_row("600001", 80.0)])
@@ -59,7 +59,7 @@ class CoOccurrenceTests(unittest.TestCase):
         rows = [_row("600001", 80.0), _row("600002", 120.0), _row("600003", 60.0),
                 _row("600004", 40.0)]
         res = self._run("600001", rows)
-        self.assertEqual(res.industry_members, 4)
+        self.assertEqual(res.industry_members, 3)
         self.assertAlmostEqual(res.penetration, 1.0)
         self.assertLess(res.market_penetration, 1.0)
 

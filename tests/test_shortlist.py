@@ -31,7 +31,8 @@ def make_card(code="600001", rs=None, rsi=None, pb_pct=None, pe_pct=None,
     if debate:
         card.debate = {"verdict": debate}
     card.market_context = {"market_regime": {"state": regime, "day": date.today().isoformat()}}
-    return card
+    from fresh_card import fresh
+    return fresh(card)
 
 
 def factor(entry, name):
@@ -54,7 +55,7 @@ class SignalTests(unittest.TestCase):
 
     def test_score_is_weight_times_signal(self):
         entry = self.score(make_card(rsi=80), {**ONE, "RSI": 2})
-        self.assertEqual(entry.score, -4)
+        self.assertEqual(entry.score, -3)  # RSI -4，已核流动性 +1
         self.assertEqual(factor(entry, "RSI").points, -4)
 
     def test_catalyst_windows(self):
@@ -100,9 +101,9 @@ class SignalTests(unittest.TestCase):
     def test_ai_factor_shows_when_the_debate_was_made(self):
         card = make_card(debate="可进持仓研究")
         card.debate["as_of"] = "2026-11-24"
-        self.assertIn("AI 对辩（11-24）倾向正面", factor(self.score(card), "AI").why)
+        self.assertIn("AI 对辩（11-24）允许继续研究", factor(self.score(card), "AI").why)
         del card.debate["as_of"]
-        self.assertEqual(factor(self.score(card), "AI").why, "AI 对辩倾向正面")
+        self.assertEqual(factor(self.score(card), "AI").why, "AI 对辩允许继续研究")
 
 
 class WeightTests(unittest.TestCase):
@@ -117,7 +118,7 @@ class WeightTests(unittest.TestCase):
                            {name: 0 for name in ONE})
         self.assertEqual(entry.score, 0)
         self.assertTrue(entry.plain.startswith("没有通过检验的排序依据"))
-        self.assertIn("AI 对辩倾向正面", entry.plain)
+        self.assertIn("允许继续研究", entry.plain)
 
     def test_build_shortlist_reads_current_weights(self):
         with unittest.mock.patch("research.shortlist.validate", return_value=[]), \
@@ -165,14 +166,14 @@ class GateAndRegimeTests(unittest.TestCase):
         entries = build_shortlist([first, second], weights)
         self.assertEqual([e.score for e in entries], [0, 0])       # 信号再强也不计分
 
-    def test_ties_are_grouped_by_ai_stance_without_being_scored(self):
+    def test_research_permission_does_not_change_order(self):
         weights = {name: 0 for name in ONE}
         negative = make_card(code="600001", debate="暂不进入持仓研究", rs=-30)
         neutral = make_card(code="600002", rs=30)
         positive = make_card(code="600003", debate="可进持仓研究")
         entries = build_shortlist([negative, neutral, positive], weights)
-        # 正面 → 没表态 → 负面，组内按代码；相对强度不参与摆放
-        self.assertEqual([e.card.code for e in entries], ["600003", "600002", "600001"])
+        # 同分只按代码
+        self.assertEqual([e.card.code for e in entries], ["600001", "600002", "600003"])
         self.assertEqual([e.score for e in entries], [0, 0, 0])
 
 

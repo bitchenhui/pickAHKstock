@@ -36,6 +36,7 @@ antlr 解析错误），所以切分维度只有三个可用量：
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
 import requests
@@ -56,11 +57,11 @@ class PoolError(RuntimeError):
     pass
 
 
-def _get(report_period: str, extra_filter: str = "", page_size: int = PAGE_LIMIT):
+def _get(report_period: str, extra_filter: str = "", page_size: int = PAGE_LIMIT, sort: str = "1"):
     """返回 (数据行, 服务端总数)。"""
     params = {"reportName": "RPT_PUBLIC_OP_NEWPREDICT", "columns": "ALL",
               "pageSize": str(page_size), "pageIndex": "1", "client": "WEB",
-              "sortColumns": "NOTICE_DATE", "sortTypes": "1",
+              "sortColumns": "NOTICE_DATE", "sortTypes": sort,
               "filter": f"(REPORT_DATE='{report_period}'){extra_filter}"}
     try:
         response = requests.get(DC, headers=HEADERS, params=params, timeout=200)
@@ -136,7 +137,11 @@ def fetch_pool(report_period: str, refresh: bool = False) -> list[dict]:
     if cache_file.exists() and not refresh:
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            if cached.get("rows"):
+            frozen = date.fromisoformat(report_period) + timedelta(days=150)
+            fetched = date.fromisoformat(cached.get("fetched", ""))
+            if (cached.get("rows") and min(frozen, date.today()) <= fetched <= date.today()
+                    and len(cached["rows"]) == cached.get("fetched_rows")
+                    and 99 <= (cached.get("coverage_pct") or 0) <= 100):
                 return cached["rows"]
         except ValueError:
             pass
@@ -153,11 +158,23 @@ def fetch_pool(report_period: str, refresh: bool = False) -> list[dict]:
     _partition(report_period, [(FALLBACK_FIELD, ">=", -BIG), (FALLBACK_FIELD, "<", BIG)],
                collected, field=FALLBACK_FIELD, fallback=PRIMARY_FIELD)
 
+    # 两个数值字段都空的行无法通过区间检索，补取未过滤的首尾页。
+    if len(collected) < total <= PAGE_LIMIT:
+        data, _ = _get(report_period)
+        for row in data:
+            collected[_key(row)] = row
+    if len(collected) < total and total > PAGE_LIMIT:
+        for order in ("1", "-1"):
+            data, _ = _get(report_period, sort=order)
+            for row in data:
+                collected[_key(row)] = row
+            if len(collected) >= total:
+                break
     rows = list(collected.values())
     rows.sort(key=lambda row: (str(row.get("NOTICE_DATE") or ""), str(row.get("SECURITY_CODE") or "")))
     cache_file.write_text(json.dumps(
         {"version": POOL_VERSION, "report_period": report_period,
-         "server_total": total, "fetched_rows": len(rows),
+         "fetched": date.today().isoformat(), "server_total": total, "fetched_rows": len(rows),
          "coverage_pct": round(len(rows) / total * 100, 1) if total else 0.0,
          "rows": rows}, ensure_ascii=False), encoding="utf-8")
     return rows
@@ -174,4 +191,4 @@ def pool_summary(report_period: str) -> dict:
     except ValueError:
         return {}
     return {key: cached.get(key) for key in
-            ("report_period", "server_total", "fetched_rows", "coverage_pct", "version")}
+            ("report_period", "fetched", "server_total", "fetched_rows", "coverage_pct", "version")}

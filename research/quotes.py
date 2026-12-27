@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import requests
+import time
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 QUOTE_URL = "https://qt.gtimg.cn/q="
@@ -131,12 +132,16 @@ def fetch_snapshots(codes: list[tuple[str, str]]) -> dict[str, Snapshot]:
     for start in range(0, len(codes), 40):
         chunk = codes[start:start + 40]
         query = ",".join(tencent_symbol(market, code) for market, code in chunk)
-        try:
-            response = requests.get(QUOTE_URL + query, headers=HEADERS, timeout=15)
-            response.encoding = "gbk"
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise SnapshotError(f"行情快照获取失败：{exc}") from exc
+        for attempt in range(3):
+            try:
+                response = requests.get(QUOTE_URL + query, headers=HEADERS, timeout=15)
+                response.encoding = "gbk"
+                response.raise_for_status()
+                break
+            except requests.RequestException as exc:
+                if attempt == 2:
+                    raise SnapshotError(f"行情快照获取失败：{exc}") from exc
+                time.sleep(attempt + 1)
         for (market, code), line in zip(chunk, _align(chunk, response.text)):
             if "=" not in line:
                 continue

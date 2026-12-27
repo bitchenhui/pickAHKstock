@@ -11,6 +11,8 @@ A 股的「经营回顾」正文没有结构化接口，港股这边东方财富
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -69,7 +71,7 @@ def fetch_reviews(code: str, market: str = "HK") -> list[BusinessReview]:
     """取历期经营回顾正文（按报告期倒序）。"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file = CACHE_DIR / f"{code}_{market}.json"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             raw = json.loads(cache_file.read_text(encoding="utf-8"))
         except ValueError:

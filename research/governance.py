@@ -175,15 +175,15 @@ def scan(code: str, name: str = "", market: str = "",
             items.append(GovernanceItem(
                 category="股东户数", detail="最近三个季度报告期均未取到该代码的股东户数",
                 severity="低", source="巨潮资讯 股东户数（缺）"))
-    except Exception:
-        pass
+    except Exception as exc:
+        raise RuntimeError("治理数据不完整") from exc
 
     try:
         for period in recent_periods():
             for row in fetch_pledges(period):
                 if str(row.get("股票代码") or "").strip() != code:
                     continue
-                ratio = row.get("占总股本比例")
+                ratio = float(str(row.get("占总股本比例") or 0).rstrip("%"))
                 items.append(GovernanceItem(
                     category="股权质押",
                     detail=f"{row.get('公告日期')} {row.get('出质人')} 质押 {row.get('质押数量')} 股，"
@@ -191,8 +191,8 @@ def scan(code: str, name: str = "", market: str = "",
                     date=str(row.get("公告日期") or "")[:10],
                     severity="高" if (ratio or 0) >= 10 else "中",
                     source="巨潮资讯 股权质押"))
-    except Exception:
-        pass
+    except Exception as exc:
+        raise RuntimeError("治理数据不完整") from exc
 
     for fetcher, category in ((fetch_lawsuits, "诉讼"), (fetch_guarantees, "担保")):
         try:
@@ -215,7 +215,7 @@ def scan(code: str, name: str = "", market: str = "",
                     date=str(row.get("公告统计区间") or "")[-10:],
                     severity="高" if (count or 0) else "低",
                     source=f"巨潮资讯 {category}统计"))
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(category + "数据不完整") from exc
 
     return items

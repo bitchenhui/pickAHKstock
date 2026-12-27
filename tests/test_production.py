@@ -66,7 +66,7 @@ class DiscoveryTests(unittest.TestCase):
         without, _ = build_candidates([turn], {"002845": snap}, [])
         with_name, _ = build_candidates([turn], {"002845": snap}, [],
                                         include_codes=("002845",))
-        self.assertEqual(without, [])
+        self.assertEqual([c.code for c in without], ["002845"])
         self.assertEqual([c.code for c in with_name], ["002845"])
         self.assertIsNone(with_name[0].change_lower)
 
@@ -367,7 +367,7 @@ class ScanRetentionTests(unittest.TestCase):
 class IncrementalSaveTests(unittest.TestCase):
     def test_each_successful_face_is_saved_even_if_a_later_face_fails(self):
         # 回归：云端跑港股被超时杀掉时，只在最后存一次会让已取到的部分一起丢掉
-        card = SimpleNamespace(code="000000", save=unittest.mock.Mock(), market="A")
+        card = SimpleNamespace(code="000000", market_context={}, save=unittest.mock.Mock(), market="A")
         with unittest.mock.patch.object(deepdive, "Card") as card_class, \
              unittest.mock.patch.object(deepdive, "fill_quote", lambda card: None), \
              unittest.mock.patch.object(deepdive, "fill_financials",
@@ -411,6 +411,7 @@ class HealthTests(unittest.TestCase):
         card.execution = {"rsi": 50.0, "as_of": date.today().isoformat()}
         card.inputs = {"valuation": {"status": "有数据"}, "volume": {"trend": "持平"},
                        "holders": {"net_signal": 0}, "as_of": date.today().isoformat()}
+        card.expectations = card.capital = {"as_of": date.today().isoformat()}
         card.scans = {"as_of": date.today().isoformat(), "days": 240}
         for field, value in overrides.items():
             setattr(card, field, value)
@@ -677,7 +678,7 @@ class DiscoveryCapTests(unittest.TestCase):
              unittest.mock.patch.object(hk, "discover", return_value=[]), \
              unittest.mock.patch("sys.stdout"):
             self.assertEqual(cli.cmd_discover_new(self.args()), 0)
-        self.assertEqual(screens, [])         # 在册 2 张已到上限，不找新候选
+        self.assertEqual(screens, [1])        # 满员仍须扫描
 
     def test_intake_never_overshoots_the_cap(self):
         self.write("600100")                  # 在册 1 张，只剩 1 个名额

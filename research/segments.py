@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from .freshness import cached_today
+
 from dataclasses import dataclass
 
 import requests
@@ -95,7 +97,7 @@ def fetch_segments(code: str, market: str = "A", report_date: str | None = None,
     cache = Path.home() / ".cache" / "pickahkstock" / "segments"
     cache.mkdir(parents=True, exist_ok=True)
     cache_file = cache / f"{code}_{report_date or 'all'}.json"
-    if cache_file.exists():
+    if cached_today(cache_file):
         try:
             raw = json.loads(cache_file.read_text(encoding="utf-8"))
         except ValueError:
