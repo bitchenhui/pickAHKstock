@@ -9,7 +9,7 @@
   选谁的区别变小，而且行业一旦反转，所有人一起跌
 
 数据口径（都是点对点可核对的）：
-- 行业分类：申万一级 / 申万二级（成分股接口，全市场 5221 只）
+- 行业分类：申万一级 / 申万二级（申万官网当前发布的指数及其成分）
 - 预告池：东方财富业绩预告按报告期取（与回测、发现层同一批数据同一口径）
 
 **比的是方向，不是幅度。** 池子里 85% 的行「|变动| ≥ 30%」——因为预告本来就只
@@ -51,89 +51,57 @@ class IndustryError(RuntimeError):
     pass
 
 
-def _sw_lists() -> dict[str, list[tuple[str, str]]]:
-    """申万一级 / 二级：行业代码 → 行业名称。"""
-    import akshare as ak
-
-    out = {}
-    for level, func_name in (("first", "sw_index_first_info"),
-                              ("second", "sw_index_second_info")):
-        frame = getattr(ak, func_name)()
-        rows = []
-        for row in frame.to_dict("records"):
-            code = str(row.get("行业代码") or "").split(".")[0]
-            name = str(row.get("行业名称") or "")
-            if code and name:
-                rows.append((code, name))
-        out[level] = rows
-    return out
+class IndustryMap(dict):
+    def __init__(self, payload, level):
+        from .freshness import recent
+        super().__init__(payload["mapping"])
+        counts = payload["counts"]
+        if (payload["fetched"] != date.today().isoformat() or not recent(payload["quote_day"])
+                or len(counts) < (120 if level == "second" else 31)
+                or len(set(self.values())) != len(counts) or len(self) < 5000
+                or sum(counts.values()) != len(self)):
+            raise IndustryError("申万映射日期或覆盖异常")
+        self.audit = dict(fetched=payload["fetched"], quote_day=payload["quote_day"],
+                          anchor=payload["anchor"], url=payload["url"],
+                          indices=len(counts), stocks=len(self))
 
 
-def _sw_constituents(index_code: str) -> list[str]:
-    import akshare as ak
-
-    frame = ak.index_component_sw(symbol=index_code)
-    if frame is None or len(frame) == 0:
-        return []
-    return [str(code).strip() for code in frame["证券代码"].tolist() if str(code).strip()]
+def _sw_lists(level):
+    """直接取申万发布目录和成分，避免分类页失效导致整池失效。"""
+    import subprocess
+    import sys
+    result = subprocess.run([sys.executable, "-m", "research.public_tables", level],
+                            capture_output=True, text=True, timeout=135)
+    if result.returncode:
+        raise IndustryError("申万目录、日线或成分未核准，保留原结果")
+    return json.loads(result.stdout)
 
 
 def industry_map(level: str = "second", refresh: bool = False) -> dict[str, str]:
-    """全市场 code → 申万行业名。落盘缓存，只建一次。"""
+    """仅复用当日全量快照。旧版缓存未记录成分覆盖，不能当作已核验快照。"""
+    import tempfile
     if level not in LEVELS:
         raise IndustryError(f"行业层级只支持 {sorted(LEVELS)}")
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_file = CACHE_DIR / f"sw_{level}_map.json"
+    cache_file = CACHE_DIR / f"sw_{level}_official.json"
     if cached_today(cache_file) and not refresh:
         try:
-            data = json.loads(cache_file.read_text(encoding="utf-8"))
-            if data:
-                return data
-        except ValueError:
+            return IndustryMap(json.loads(cache_file.read_text()), level)
+        except (ValueError, TypeError, KeyError, IndustryError):
             pass
-
-    from concurrent.futures import ThreadPoolExecutor
-
     marker = cache_file.with_suffix(".failed")
     if not refresh and marker.exists() and 0 <= time.time() - marker.stat().st_mtime < 900:
         raise IndustryError("申万映射暂不可用，15 分钟内不重复抓全市场")
     try:
-        lists = _sw_lists()
+        payload = _sw_lists(level)
+        mapping = IndustryMap(payload, level)
     except Exception:
         marker.touch()
         raise
-    mapping: dict[str, str] = {}
-    errors: list[str] = []
-
-    def one(item: tuple[str, str]) -> tuple[str, str, list[str], str]:
-        code, name = item
-        for attempt in range(3):
-            try:
-                members = _sw_constituents(code)
-                if not members:
-                    return code, name, [], f"{code} {name}：无成分股"
-                return code, name, members, ""
-            except Exception as exc:  # 网络抖动重试
-                if attempt == 2:
-                    return code, name, [], f"{code} {name}：{type(exc).__name__}"
-                time.sleep(1.5 * (attempt + 1))
-        return code, name, [], "unreachable"
-
-    items = lists.get(level) or []
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for code, name, members, err in pool.map(one, items):
-            if err:
-                errors.append(err)
-                continue
-            for member in members:
-                mapping[member] = name
-
-    if not mapping or errors:
-        marker.touch()
-        (CACHE_DIR / f"sw_{level}_errors.txt").write_text("\n".join(errors), encoding="utf-8")
-        raise IndustryError(f"行业成分股映射不完整，失败 {len(errors)} 个行业")
     marker.unlink(missing_ok=True)
-    cache_file.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
+    with tempfile.NamedTemporaryFile(mode="w", dir=CACHE_DIR, delete=False) as tmp:
+        json.dump(payload, tmp, ensure_ascii=False)
+    Path(tmp.name).replace(cache_file)
     return mapping
 
 
@@ -171,6 +139,7 @@ class Resonance:
     verdict: str = ""
     note: str = ""
     source: str = ""
+    coverage: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         from dataclasses import asdict
@@ -242,6 +211,10 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
         result.note = "该公司该报告期没有预告记录，无法判断共振"
         return result
     mapping = industry_map(level)
+    if isinstance(mapping, IndustryMap):
+        pool = {c for c, _ in pairs}
+        result.coverage = dict(mapping.audit, pool=len(pool), mapped=len(pool.intersection(mapping)),
+                               missing=sorted(pool.difference(mapping)))
     if not industry:
         industry = mapping.get(code, "")
         result.industry = industry

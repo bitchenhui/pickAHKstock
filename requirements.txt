@@ -6,3 +6,6 @@ pandas>=2.0,<3
 pypdf>=4.0
 requests>=2.31,<3
 streamlit>=1.32,<2
+
+# 使用 runner 自带 Chrome 加载公开的现期表和申万成分。
+playwright>=1.50,<2

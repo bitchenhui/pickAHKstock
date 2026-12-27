@@ -3,7 +3,7 @@
 
 行业共振层的结论（如石大胜华 4/4 同向 = 电池行业给的）指向的是价格变量
 （碳酸锂、工业硅……），但工具一直拿不到价格序列——判断只能停在定性。
-这个模块补上：akshare 的 futures_spot_price_daily 给出期货品种对应的
+按生意社现期表的固定品种和现货列，读取期货品种对应的
 **现货价**日频序列（免登录），按卡片代码映射到该盯的品种。
 
 诚实边界：
@@ -36,11 +36,11 @@ WATCHLIST: dict[str, list[dict]] = {
               {"symbol": "FG", "name": "玻璃（建材链代理）"}],
 }
 
-SOURCE = "akshare futures_spot_price_daily（期货品种对应现货价）"
+SOURCE = "生意社商品现货与期货价格对比表 · 现货列（元/吨）"
 
 
 def _fetch_daily(start: str, end: str, symbols: list[str]) -> list[dict]:
-    """拉一段现货价。akshare 对非交易日会打 warnings，静音即可。"""
+    """兼容老版导入，自动刷新改用经核对的生意社原表。"""
     import akshare as ak
 
     with warnings.catch_warnings():
@@ -65,7 +65,7 @@ def _fetch_daily(start: str, end: str, symbols: list[str]) -> list[dict]:
 
 
 def _bounded_daily(start, end, symbol):
-    """第三方库内部会逐日重试。用子进程设置硬上限，不让后台线程继续请求。"""
+    """用子进程设置抓取硬上限，不让个别缺失日期阻塞后续卡片。"""
     marker = CACHE_DIR / f"{symbol}.failed"
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     if marker.exists() and 0 <= time.time() - marker.stat().st_mtime < 1800:
@@ -102,8 +102,8 @@ def series(symbol: str, lookback_days: int = 400) -> list[dict]:
                       if row.get("symbol") == symbol]
         except (ValueError, OSError):
             cached = []
-    # 优先恢复最近成交，历史大缺口不可让 400 日回补堵住当天更新。
-    start = date.today() - timedelta(days=min(lookback_days, 4))
+    # 倒序取最新行，再有界回补最多 50 天，避免全历史堵住当天更新。
+    start = date.today() - timedelta(days=min(lookback_days, 49))
     if cached:
         last = date.fromisoformat(cached[-1]["day"])
         latest_weekday = date.today() - timedelta(days=max(0, date.today().weekday() - 4))
@@ -111,7 +111,8 @@ def series(symbol: str, lookback_days: int = 400) -> list[dict]:
             return cached
         if last > date.today():
             raise RuntimeError(f"{symbol} 缓存日期异常")
-        start = max(start, last + timedelta(days=1))
+        if (len(cached) >= 31 and (last - date.fromisoformat(cached[-31]["day"])).days <= 49):
+            start = max(start, last + timedelta(days=1))
     fresh = _bounded_daily(start.strftime("%Y%m%d"), date.today().strftime("%Y%m%d"), symbol)
     merged = {row["day"]: row for row in cached}
     for row in fresh:
@@ -181,6 +182,14 @@ def fill_commodities(card) -> dict:
             continue
         stats = changes(rows)
         stats["name"] = item["name"]
+        stats["url"] = "https://www.100ppi.com/sf/day-" + stats["day"] + ".html"
+        stats["unit"] = "元/吨"
+        stats["basis"] = {
+            "FG": "玻璃现货，原表元/平方米 × 80 折吨",
+            "SA": "纯碱现期表现货列",
+            "LC": "碳酸锂现期表现货列，未区分工业级与电池级",
+            "SI": "工业硅现期表现货列",
+        }[item["symbol"]]
         stats["symbol"] = item["symbol"]
         stats["series_tail"] = rows[-10:]     # 最近 10 个点，供渲染画迷你走势
         out["items"][item["symbol"]] = stats
@@ -198,5 +207,8 @@ def fill_commodities(card) -> dict:
 if __name__ == "__main__":
     from contextlib import redirect_stdout
     with redirect_stdout(sys.stderr):
-        result = _fetch_daily(sys.argv[1], sys.argv[2], [sys.argv[3]])
+        from .public_tables import spot_window
+        from datetime import datetime
+        start, end = (datetime.strptime(value, "%Y%m%d").date() for value in sys.argv[1:3])
+        result = [r for r in spot_window(start, end, CACHE_DIR) if r["symbol"] == sys.argv[3]]
     print(json.dumps(result))

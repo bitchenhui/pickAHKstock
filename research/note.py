@@ -407,6 +407,9 @@ def _commodity_rows(card: Card) -> str:
             f'｜一年 {_esc(_pct(stats.get("chg_250d"), stats.get("chg_250d_short")))}'
             f'｜一年区间位置 {position_text}'
             + (f'｜<span aria-hidden="true">{trend}</span>' if trend else "")
+            + (f'<br>{_esc(stats["basis"])} · 元/吨' if stats.get("basis") else "")
+            + (f' · <a href="{_esc(stats["url"])}">现期表原文</a>'
+               if str(stats.get("url", "")).startswith("https://www.100ppi.com/sf/day-") else "")
             + "</span></div>")
     return (f'<section><h3>💰 盯的价格（行业给的就要盯行业）</h3>{"".join(rows)}'
             f'<p class="derived">来源：{_esc((card.commodities or {}).get("source", ""))}；'
@@ -550,7 +553,13 @@ def note_fragment(card: Card) -> str:
             core = (f"同行业 {resonance.get('peers_with_forecast', 0)} 家发预告，"
                     f"同向 {resonance.get('peers_same_sign', 0)} 家"
                     f"（同向率 {(resonance.get('same_sign_rate') or 0) * 100:.0f}%）")
-            caveat = "共振高=行业给的；行业反转时会一起跌"
+            caveat = "同行统计剔除自身，方向相同不代表因果关系"
+            audit = resonance.get("coverage") or {}
+            if audit:
+                caveat += (f"。申万已发布 {audit['indices']} 个指数、{audit['stocks']} 只成分股"
+                           f"（取自 {audit['fetched']}，核对指数 {audit['anchor']} 日线 {audit['quote_day']}）"
+                           f"。报告期 {resonance.get('report_period')}，可比预告匹配 "
+                           f"{audit['mapped']}/{audit['pool']}，按当前成分统计")
         if not resonance.get("exclude_self"):
             caveat = "旧口径可能包含自身，需重算"
         parts.append(

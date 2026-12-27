@@ -45,6 +45,10 @@ def source_problems(card):
         ):
             if not recent(stamp):
                 problems.append(f"{label}过期或缺失 {stamp or '未知'}")
+        coverage = (card.industry_context or {}).get("coverage") or {}
+        if coverage and (not recent(coverage.get("quote_day")) or not recent(coverage.get("fetched"))
+                         or coverage.get("missing") or coverage.get("mapped") != coverage.get("pool")):
+            problems.append("申万成分覆盖不足或指数核对过期")
         if ((card.execution or {}).get("liquidity") or {}).get("verified") is not True:
             problems.append("成交额单位未核")
     scans = (card.scans or {}).get("segment_as_of") or {}

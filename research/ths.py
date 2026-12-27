@@ -37,14 +37,18 @@ class ThsError(RuntimeError):
 
 
 def _get_json(url: str) -> dict:
-    try:
-        response = requests.get(url, headers=HEADERS, timeout=25)
-        response.raise_for_status()
-        return response.json()
-    except requests.RequestException as exc:
-        raise ThsError(f"同花顺数据获取失败 {url}：{exc}") from exc
-    except ValueError as exc:
-        raise ThsError(f"同花顺返回内容无法解析 {url}：{exc}") from exc
+    for timeout in (15, 10):
+        try:
+            response = requests.get(url, headers=HEADERS, timeout=timeout)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise ThsError(f"同花顺数据获取失败 {url}：{exc}") from exc
+        try:
+            return response.json()
+        except ValueError as exc:
+            # 偶有 200 响应的 JSON 被截断。只重取一次，不拼接半截数据。
+            if timeout == 10:
+                raise ThsError(f"同花顺返回内容无法解析 {url}：{exc}") from exc
 
 
 def _series(payload: dict, block: str) -> tuple[list[str], dict[str, dict[str, str]]]:

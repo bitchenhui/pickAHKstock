@@ -175,6 +175,8 @@ def fill_industry(card: Card, period: str = "", threshold: float = 30.0,
         raise RuntimeError(f"{period} 报告期没有取到预告数据")
     resonance = co_occurrence(card.code, rows, report_period=period,
                               threshold=threshold, level=level, name=card.name)
+    if getattr(resonance, "verdict", "") == "行业未知":
+        raise RuntimeError("申万已发布成分未找到本公司，保留原结果")
     card.industry_context = dict(resonance.to_dict(), exclude_self=True)
     return resonance
 

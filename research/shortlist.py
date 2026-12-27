@@ -162,10 +162,12 @@ def _card_signals(card: Card) -> list[tuple[str, int, str]]:
                      if stamp else
                      f"AI 对辩{'允许继续研究' if stance > 0 else '暂缓研究'}"))
 
-    if commodities:
-        tailwind = any((item.get("chg_30d") or 0) > 0 for item in commodities.values())
-        rows.append(("盯价", 1 if tailwind else 0,
-                     "盯的行业价格近 30 天在涨" if tailwind else "盯的行业价格近 30 天在跌"))
+    prices = [item for item in commodities.values()
+              if item.get("chg_30d") is not None and not item.get("chg_30d_short")]
+    if prices:
+        tailwind = any(item["chg_30d"] > 0 for item in prices)
+        details = "、".join(f"{item.get('name', '现货')} {item['chg_30d']:+.1%}" for item in prices)
+        rows.append(("盯价", int(tailwind), "近 30 个交易日 " + details))
 
     level = liquidity.get("level")
     if level in ("谨慎", "危险"):

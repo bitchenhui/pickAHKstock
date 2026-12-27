@@ -184,7 +184,8 @@ def _card_facts(card: Card) -> str:
             continue
         change = item.get("chg_30d")
         trend = "" if change is None or item.get("chg_30d_short") else f"（30 日 {change * 100:+.1f}%）"
-        lines.append(f"盯的价格：{item.get('name', '')} {item['day']} {item.get('latest', '—')}{trend}")
+        lines.append(f"盯的价格：{item.get('name', '')} {item['day']} {item.get('latest', '—')}"
+                     f"{item.get('unit', '')}{trend} {item.get('basis', '')}")
     context = card.market_context or {}
     if context.get("stop_reference") and recent(context.get("bars_as_of")):
         lines.append(f"2ATR 参考失效线：{context['stop_reference']}"
