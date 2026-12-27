@@ -635,8 +635,9 @@
     "coverage": 0,
     "source": "同花顺盈利预测 + 东方财富研报",
     "notes": [
-      "无机构覆盖：预期这条证据缺失，不等于基本面差"
-    ]
+      "未取得机构覆盖数据：预期这条证据缺失，不等于基本面差"
+    ],
+    "as_of": "2026-12-27"
   },
   "capital": {
     "code": "000626",
@@ -686,7 +687,8 @@
     "operating_cf_label": "-10.34 亿",
     "fcf_label": "-10.61 亿",
     "construction_label": "3673.79万",
-    "fixed_assets_label": "3.99亿"
+    "fixed_assets_label": "3.99亿",
+    "as_of": "2026-12-27"
   },
   "peers": {
     "code": "000626",
@@ -749,11 +751,18 @@
     "as_of": "2026-12-23",
     "stake": 20000.0,
     "liquidity": {
-      "avg_turnover": 4244078018.25,
+      "avg_turnover": 38823819.9,
       "stake": 20000.0,
-      "ratio": 212203.9,
+      "ratio": 1941.2,
       "level": "无忧",
-      "note": "日均额为单笔的 21 万倍：小资金进出无冲击"
+      "note": "日均额为单笔的 1941 倍：仅为量级参考",
+      "window": 20,
+      "as_of": "2026-12-25",
+      "source": "新浪不复权日线",
+      "verified": true,
+      "shares_per_unit": 1,
+      "last_amount": 34024177.0,
+      "last_volume": 5315500.0
     },
     "strength": {
       "window": 60,
@@ -795,7 +804,12 @@
       "recent_buybacks": [],
       "note": "按公告标题分类，条数不是股数；每条都要回原文核对"
     },
-    "volume": {},
+    "volume": {
+      "vol_ratio_20_60": 0.59,
+      "trend": "显著缩量",
+      "as_of": "2026-12-25",
+      "note": "近 20 日均量 ÷ 近 60 日均量；≥1.5 显著放量，≤0.7 显著缩量"
+    },
     "demand": {
       "industry": "物流",
       "status": "未映射"

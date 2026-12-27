@@ -457,8 +457,9 @@
     "coverage": 0,
     "source": "同花顺盈利预测 + 东方财富研报",
     "notes": [
-      "无机构覆盖：预期这条证据缺失，不等于基本面差"
-    ]
+      "未取得机构覆盖数据：预期这条证据缺失，不等于基本面差"
+    ],
+    "as_of": "2026-12-27"
   },
   "capital": {
     "code": "002845",
@@ -508,7 +509,8 @@
     "operating_cf_label": "-4.78 亿",
     "fcf_label": "-6.84 亿",
     "construction_label": "4.87亿",
-    "fixed_assets_label": "19.43亿"
+    "fixed_assets_label": "19.43亿",
+    "as_of": "2026-12-27"
   },
   "peers": {
     "code": "002845",
@@ -571,11 +573,18 @@
     "as_of": "2026-12-23",
     "stake": 20000.0,
     "liquidity": {
-      "avg_turnover": 9316866151.55,
+      "avg_turnover": 76234169.5,
       "stake": 20000.0,
-      "ratio": 465843.3,
+      "ratio": 3811.7,
       "level": "无忧",
-      "note": "日均额为单笔的 47 万倍：小资金进出无冲击"
+      "note": "日均额为单笔的 3812 倍：仅为量级参考",
+      "window": 20,
+      "as_of": "2026-12-25",
+      "source": "新浪不复权日线",
+      "verified": true,
+      "shares_per_unit": 1,
+      "last_amount": 54659135.0,
+      "last_volume": 5175600.0
     },
     "strength": {
       "window": 60,
@@ -609,7 +618,12 @@
       "recent_buybacks": [],
       "note": "按公告标题分类，条数不是股数；每条都要回原文核对"
     },
-    "volume": {},
+    "volume": {
+      "vol_ratio_20_60": 0.85,
+      "trend": "温和缩量",
+      "as_of": "2026-12-25",
+      "note": "近 20 日均量 ÷ 近 60 日均量；≥1.5 显著放量，≤0.7 显著缩量"
+    },
     "demand": {
       "industry": "光学光电子",
       "status": "未映射"

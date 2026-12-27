@@ -715,8 +715,9 @@
     "coverage": 0,
     "source": "同花顺盈利预测 + 东方财富研报",
     "notes": [
-      "无机构覆盖：预期这条证据缺失，不等于基本面差"
-    ]
+      "未取得机构覆盖数据：预期这条证据缺失，不等于基本面差"
+    ],
+    "as_of": "2026-12-27"
   },
   "capital": {
     "code": "603991",
@@ -766,7 +767,8 @@
     "operating_cf_label": "+3.28 亿",
     "fcf_label": "+2.38 亿",
     "construction_label": "1.04亿",
-    "fixed_assets_label": "8.44亿"
+    "fixed_assets_label": "8.44亿",
+    "as_of": "2026-12-27"
   },
   "peers": {
     "code": "603991",
@@ -846,11 +848,18 @@
     "as_of": "2026-12-23",
     "stake": 20000.0,
     "liquidity": {
-      "avg_turnover": 39704035073.85,
+      "avg_turnover": 393805138.4,
       "stake": 20000.0,
-      "ratio": 1985201.8,
+      "ratio": 19690.3,
       "level": "无忧",
-      "note": "日均额为单笔的 199 万倍：小资金进出无冲击"
+      "note": "日均额为单笔的 2 万倍：仅为量级参考",
+      "window": 20,
+      "as_of": "2026-12-25",
+      "source": "新浪不复权日线",
+      "verified": true,
+      "shares_per_unit": 1,
+      "last_amount": 196881740.0,
+      "last_volume": 1806783.0
     },
     "strength": {
       "window": 60,
@@ -884,7 +893,12 @@
       "recent_buybacks": [],
       "note": "按公告标题分类，条数不是股数；每条都要回原文核对"
     },
-    "volume": {},
+    "volume": {
+      "vol_ratio_20_60": 1.18,
+      "trend": "温和放量",
+      "as_of": "2026-12-25",
+      "note": "近 20 日均量 ÷ 近 60 日均量；≥1.5 显著放量，≤0.7 显著缩量"
+    },
     "demand": {
       "industry": "半导体",
       "indicator": "全球半导体销售额",
