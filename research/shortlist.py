@@ -243,8 +243,10 @@ def review_reasons(card):
                       估值=((card.inputs or {}).get("valuation") or {}).get("as_of"))
     if any(item.status == "已证伪" for item in card.catalysts):
         reasons.append("催化剂已证伪")
-    if verdict:
-        stamps["对辩"] = debate.get("as_of")
+    from .freshness import source_problems
+    reasons.extend(source_problems(card))
+    if card.status not in ("降级", "淘汰"):
+        stamps["对辩"] = debate.get("as_of") if verdict.strip() else None
     old = [label for label, stamp in stamps.items() if not recent(stamp)]
     if old:
         reasons.append("过期或缺时点 " + "、".join(old))

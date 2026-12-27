@@ -22,6 +22,10 @@ def freeze(cards, root=CARD_DIR):
                          financial_source=c.financials.source, quarters=c.financials.quarter_metrics,
                          eps=exp.get("eps_forecast") if exp.get("as_of") == now.date().isoformat() else None,
                          eps_source=exp.get("source"), fetched=exp.get("as_of")))
+    rows.sort(key=lambda row: (row["market"], row["code"]))
+    previous = max(folder.glob(now.strftime("%Y%m%d-*.json")), default=None)
+    if previous and json.loads(previous.read_text())["rows"] == rows:
+        return
     path = folder / (now.strftime("%Y%m%d-%H%M%S-%f") + ".json")
     with path.open("x") as out:
         json.dump(dict(at=now.isoformat(), rows=rows), out, ensure_ascii=False, indent=2)

@@ -65,12 +65,40 @@ def latest_holder_period(today: date | None = None) -> str:
     return f"{year}{['0331', '0630', '0930', '1231'][quarter - 1]}"
 
 
+def _daily_rows(method, **kwargs):
+    """巨潮全市场表按查询参数和北京时间复用，仅缓存有效非空响应。"""
+    import json
+    from hashlib import sha256
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    from .freshness import cached_today
+
+    key = sha256(json.dumps(kwargs, sort_keys=True).encode()).hexdigest()[:16]
+    cache = Path.home() / ".cache" / "pickahkstock" / "governance"
+    path = cache / f"{method}-{key}.json"
+    if cached_today(path):
+        try:
+            rows = json.loads(path.read_text())
+            if rows and isinstance(rows, list):
+                return rows
+        except (ValueError, OSError):
+            pass
+    rows = getattr(_ak(), method)(**kwargs).to_dict("records")
+    if not rows or not all("证券代码" in row or "股票代码" in row for row in rows):
+        raise RuntimeError(f"{method} 全市场表为空或缺代码")
+    cache.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", dir=cache, delete=False) as tmp:
+        json.dump(rows, tmp, default=str, ensure_ascii=False)
+    Path(tmp.name).replace(path)
+    return rows
+
+
 def fetch_holder_numbers(period: str | None = None) -> dict[str, dict]:
     """全市场股东户数：{代码: {人数, 上期人数, 增幅, 变动日期}}。"""
     period = period or latest_holder_period()
-    frame = _ak().stock_hold_num_cninfo(date=period)
+    rows = _daily_rows("stock_hold_num_cninfo", date=period)
     out: dict[str, dict] = {}
-    for row in frame.to_dict("records"):
+    for row in rows:
         raw = str(row.get("证券代码") or "").strip()
         if not raw:
             continue
@@ -95,8 +123,7 @@ def fetch_pledges(start: str = "20250101") -> list[dict]:
     而且巨潮归集并不完整——历史存量的质押常常只在公告标题里可见。
     所以这里按最近几个季末各取一次，与公告标题扫描互补。
     """
-    frame = _ak().stock_cg_equity_mortgage_cninfo(date=start)
-    return frame.to_dict("records")
+    return _daily_rows("stock_cg_equity_mortgage_cninfo", date=start)
 
 
 def recent_periods(today: date | None = None, count: int = 4) -> list[str]:
@@ -117,8 +144,7 @@ def fetch_lawsuits(market: str = "全部", start: str | None = None,
     """诉讼统计：按市场与统计区间，给出次数与金额。"""
     end = end or date.today().strftime("%Y%m%d")
     start = start or (date.today() - timedelta(days=365)).strftime("%Y%m%d")
-    frame = _ak().stock_cg_lawsuit_cninfo(symbol=market, start_date=start, end_date=end)
-    return frame.to_dict("records")
+    return _daily_rows("stock_cg_lawsuit_cninfo", symbol=market, start_date=start, end_date=end)
 
 
 def fetch_guarantees(market: str = "全部", start: str | None = None,
@@ -126,8 +152,7 @@ def fetch_guarantees(market: str = "全部", start: str | None = None,
     """对外担保统计。"""
     end = end or date.today().strftime("%Y%m%d")
     start = start or (date.today() - timedelta(days=365)).strftime("%Y%m%d")
-    frame = _ak().stock_cg_guarantee_cninfo(symbol=market, start_date=start, end_date=end)
-    return frame.to_dict("records")
+    return _daily_rows("stock_cg_guarantee_cninfo", symbol=market, start_date=start, end_date=end)
 
 
 def _severity_for_holders(change) -> str:

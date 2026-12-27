@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .card import Card, blocking, validate
 from .evolution import WEIGHT_EVIDENCE, current_weights
-from .llm import debate_stamp
+from .llm import debate_stamp, debate_state, cards_needing_debate
 from .shortlist import (ShortlistEntry, build_shortlist, is_down, market_regimes,
                         review_reasons, stance_group)
 
@@ -372,10 +372,14 @@ def _watch_line(card: Card) -> str:
     if not items:
         return "未映射"
     parts = []
+    from .freshness import recent
     for stats in items.values():
         chg = stats.get("chg_30d")
         chg_text = "—" if chg is None else f"{chg * 100:+.1f}%"
-        parts.append(f"{stats.get('symbol', '')} {stats.get('latest', '—')}（30日{chg_text}）")
+        stamp = stats.get("day")
+        flag = "" if recent(stamp) else "已过期或缺失 "
+        window = "短窗口" if stats.get("chg_30d_short") else "30日"
+        parts.append(f"{flag}{stats.get('symbol', '')} {stats.get('latest', '—')}（{stamp or '日期未知'} {window}{chg_text}）")
     return " ｜ ".join(parts)
 
 
@@ -495,7 +499,7 @@ def note_fragment(card: Card) -> str:
             rows += ('<li><span class="m">✕</span><span>改主意的信号：'
                      + _esc("；".join(plain["decide"][:2])) + "</span></li>")
         parts.append(
-            f'<section class="plain-box"><h3>💬 人话版结论</h3>'
+            f'<section class="plain-box"><h3>💬 人话版结论{" · 历史记录，待复核" if reasons else ""}</h3>'
             f'<p class="plain-line">{_esc(plain["one_line"])}</p>'
             f'<ul class="flags">{rows}</ul></section>')
 
@@ -621,6 +625,8 @@ def note_fragment(card: Card) -> str:
         # 对辩读的是卡片当时的数，结论会过期：把对辩日期写在标题上
         stamp = debate_stamp(debate)
         dated = f" · {stamp} 的对辩" if stamp else ""
+        if debate_state(card) != "fresh":
+            parts.append('<p class="fact">对辩已过期，以下为历史记录，仅供复核。</p>')
         parts.append(
             f'<section class="debate-box"><h3>⚖ 多空对辩（模型，只用卡片事实{dated}）</h3>'
             f'<p class="debate-verdict">{_esc(debate["verdict"])}</p>'
@@ -879,6 +885,9 @@ def _review_panel(cards):
                 parts.append("<p>" + _esc(f"{why} · {n}") + "</p>")
         parts.append("</details>")
     parts.append('</div><div class="desk-promo"><h4>风险复查 · 仅供观察</h4>')
+    pending = cards_needing_debate(cards)
+    missing = sum(debate_state(c) == "missing" for c in pending)
+    parts.append(f"<p>活跃卡待对辩 {len(pending)} 张 · 过期 {len(pending)-missing} · 缺失 {missing}</p>")
     queue = []
     for c in cards:
         reasons = review_reasons(c)

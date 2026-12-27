@@ -79,7 +79,10 @@ def _compose_plain(card: Card, facts: list[str], trend: str,
 
     结构：靠什么赚钱 → 现在怎么样 → 最硬的一条反证 → 该不该动手。
     """
+    from .freshness import recent
     resonance = card.industry_context or {}
+    if not recent(((card.market_context or {}).get("refreshed") or {}).get("行业共振")):
+        resonance = {}
     capital = card.capital or {}
     context = card.market_context or {}
     regime = context.get("market_regime") or {}
@@ -92,7 +95,7 @@ def _compose_plain(card: Card, facts: list[str], trend: str,
         money_source = item.get("name", "").split("（")[0]
         break
     if money_source:
-        parts.append(f"这家公司主要靠「{money_source}」的价格赚钱")
+        parts.append(f"需跟踪「{money_source}」价格及其与业绩的关系")
     elif card.financials.path == "已盈利":
         parts.append("这家公司是赚钱的")
     else:
@@ -131,7 +134,10 @@ def plain_conclusion(card: Card) -> dict:
     返回：{one_line, facts[], watch[], decide[], plain_view}
     """
     context = card.market_context or {}
+    from .freshness import recent
     resonance = card.industry_context or {}
+    if not recent(((card.market_context or {}).get("refreshed") or {}).get("行业共振")):
+        resonance = {}
     execution = card.execution or {}
     regime = context.get("market_regime") or {}
     capital = card.capital or {}
@@ -160,8 +166,10 @@ def plain_conclusion(card: Card) -> dict:
     # ④ 盯的价格
     for item in ((card.commodities or {}).get("items") or {}).values():
         chg = item.get("chg_30d")
-        if chg is not None:
-            facts.append(f"它靠价格吃饭的产品：{item['name']}，最近 30 天 "
+        if not recent(item.get("day")):
+            facts.append(f"{item.get('name', '商品')}报价过期或缺失")
+        elif chg is not None and not item.get("chg_30d_short"):
+            facts.append(f"跟踪价格：{item['name']}，最近 30 个交易日 "
                          f"{'涨' if chg > 0 else '跌'} {abs(chg) * 100:.0f}%")
     # ⑤ 风险
     risks = ((card.scans or {}).get("risks") or [])
@@ -196,7 +204,7 @@ def plain_conclusion(card: Card) -> dict:
     for line in card.invalidation[:3]:
         decide.append(_plainize(line))
     stop = context.get("stop_reference")
-    if stop:
+    if stop and recent(context.get("bars_as_of")):
         decide.append(f"股价跌到 {stop} 附近：当初的判断可能已经不成立，去看卡片核对")
     if not decide and card.counter.exit_trigger:
         decide.append(_plainize(card.counter.exit_trigger))

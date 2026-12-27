@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import json
+import time
+from contextvars import ContextVar
 import os
 import re
 from dataclasses import dataclass
@@ -32,6 +34,17 @@ from .plain import plain_conclusion
 DEFAULT_BASE_URL = "https://api.minimaxi.com/v1"
 DEFAULT_MODEL = "MiniMax-M3.1-Flash"
 TIMEOUT = 120
+deadline = ContextVar("debate_deadline", default=None)
+
+
+def request_timeout():
+    end = deadline.get()
+    if end is None:
+        return TIMEOUT
+    remaining = end - time.monotonic()
+    if remaining < 1:
+        raise TimeoutError("本张对辩时间已用完")
+    return min(TIMEOUT, remaining)
 
 
 class LLMError(RuntimeError):
@@ -83,7 +96,7 @@ def debate_state(card: Card, max_age_days: int = DEBATE_MAX_AGE_DAYS,
                - date.fromisoformat(as_of)).days
     except (TypeError, ValueError):
         return "stale"
-    return "fresh" if age <= max_age_days else "stale"
+    return "fresh" if 0 <= age <= max_age_days else "stale"
 
 
 def cards_needing_debate(cards, max_age_days: int = DEBATE_MAX_AGE_DAYS,
@@ -100,7 +113,10 @@ def cards_needing_debate(cards, max_age_days: int = DEBATE_MAX_AGE_DAYS,
             continue
         picked.append((0 if state == "missing" else 1,
                        (card.debate or {}).get("as_of") or "", card))
-    picked.sort(key=lambda item: (item[0], item[1]))
+    # 让未获预算的卡先于反复失败的卡。同一组内仍优先缺失、再按最旧日期。
+    picked.sort(key=lambda item: (
+        (getattr(item[2], "market_context", None) or {}).get("debate_failed_at", ""),
+        item[0], item[1]))
     return [item[2] for item in picked]
 
 
@@ -149,7 +165,8 @@ def _card_facts(card: Card) -> str:
                      f"自由现金流 {capital.get('fcf_label', '—')}、"
                      f"资本开支 {capital.get('capex_label', '—')}")
     resonance = card.industry_context or {}
-    if resonance:
+    from .freshness import recent
+    if resonance and recent(((card.market_context or {}).get("refreshed") or {}).get("行业共振")):
         lines.append(f"行业共振判定：{resonance.get('verdict', '—')}"
                      f"（{resonance.get('industry', '—')}，同行业 "
                      f"{resonance.get('peers_with_forecast', 0)} 家发预告，"
@@ -162,10 +179,14 @@ def _card_facts(card: Card) -> str:
     if liquidity.get("level"):
         lines.append(f"流动性：{liquidity['level']}（{liquidity.get('note', '')}）")
     for item in ((card.commodities or {}).get("items") or {}).values():
-        lines.append(f"盯的价格：{item.get('name', '')} 最新 {item.get('latest', '—')}"
-                     f"（30 日 {item.get('chg_30d', 0) * 100:+.1f}%）")
+        if not recent(item.get("day")):
+            lines.append(f"盯的价格：{item.get('name', '')} 过期或缺失，不能作当前依据")
+            continue
+        change = item.get("chg_30d")
+        trend = "" if change is None or item.get("chg_30d_short") else f"（30 日 {change * 100:+.1f}%）"
+        lines.append(f"盯的价格：{item.get('name', '')} {item['day']} {item.get('latest', '—')}{trend}")
     context = card.market_context or {}
-    if context.get("stop_reference"):
+    if context.get("stop_reference") and recent(context.get("bars_as_of")):
         lines.append(f"2ATR 参考失效线：{context['stop_reference']}"
                      f"（现价 {context.get('price', '—')}）")
     regime = context.get("market_regime") or {}
@@ -250,7 +271,7 @@ def _call_anthropic(base_url: str, api_key: str, model: str, system: str,
                  "Content-Type": "application/json"},
         json={"model": model, "max_tokens": 4096, "temperature": 0.3,
               "system": system, "messages": [{"role": "user", "content": user}]},
-        timeout=TIMEOUT)
+        timeout=request_timeout())
     response.raise_for_status()
     payload = response.json()
     parts = []
@@ -271,7 +292,7 @@ def _call_openai(base_url: str, api_key: str, model: str, system: str,
             json={"model": model, "max_tokens": 8192, "temperature": 0.3,
                   "messages": [{"role": "system", "content": system},
                                {"role": "user", "content": user}]},
-            timeout=TIMEOUT)
+            timeout=request_timeout())
         response.raise_for_status()
         payload = response.json()
         choices = payload.get("choices") or []

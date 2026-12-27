@@ -18,7 +18,9 @@ def card_with_data() -> Card:
                 view="专业结论：涨价驱动的扭亏", financials=track)
     card.industry_context = {"verdict": "行业共振", "industry": "电池"}
     card.capital = {"operating_cf_label": "-11.13 亿", "fcf_label": "-13.25 亿"}
-    card.market_context = {"price": 12.0, "stop_reference": 10.5,
+    from datetime import date
+    card.market_context = {"refreshed": {"行业共振": date.today().isoformat()},
+                           "bars_as_of": date.today().isoformat(), "price": 12.0, "stop_reference": 10.5,
                            "market_regime": {"state": "下行", "index": "沪深300"}}
     card.commodities = {"items": {"LC": {"symbol": "LC", "name": "碳酸锂（代理）",
                                         "latest": 90000.0, "chg_30d": -0.328}}}

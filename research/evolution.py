@@ -124,18 +124,19 @@ class Evolution:
             return
         JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
         path = JOURNAL_DIR / f"{entries[0].day}.json"
-        existing: dict[str, dict] = {}
+        existing: dict[tuple[str, str], dict] = {}
         if path.exists():
             try:
-                existing = {row["code"]: row
+                existing = {(row["market"], row["code"]): row
                             for row in json.loads(path.read_text(encoding="utf-8"))}
             except (ValueError, OSError, KeyError, TypeError):
-                existing = {}
+                raise ValueError(f"原始预测日志无法读取，拒绝覆盖 {path}")
         for entry in entries:
-            existing[entry.code] = entry.to_dict()
-        path.write_text(
-            json.dumps(list(existing.values()), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8")
+            existing[(entry.market, entry.code)] = entry.to_dict()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(list(existing.values()), ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        tmp.replace(path)
 
     def load_journal(self) -> list[Prediction]:
         rows: list[Prediction] = []

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from pathlib import Path
 import json
@@ -825,6 +826,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     card.plain = plain
     if result.get("debate"):
         card.debate = result["debate"]
+        card.market_context.pop("debate_failed_at", None)
     card.updated = date.today().isoformat()
     card.save()
 
@@ -872,6 +874,7 @@ def _debate_one(card: Card) -> tuple:
     if not str(debate.get("verdict") or "").strip():
         return False, f"对辩未完成：{result.get('debate_error') or '合成结论为空'}"
     card.debate = result["debate"]
+    card.market_context.pop("debate_failed_at", None)
     card.updated = date.today().isoformat()
     card.save()
     return True, card.debate.get("verdict", "")
@@ -899,20 +902,46 @@ def cmd_debate(args: argparse.Namespace) -> int:
     for card in todo:
         print(f"  {card.market} {card.code} {card.name}")
     print(flush=True)
-    started = time.monotonic()
-    failed = 0
-    for card in todo:
-        if time.monotonic() - started > args.budget_minutes * 60:
-            print(f"!! 时间预算（{args.budget_minutes:g} 分钟）用完，剩下的留到下次再跑")
-            break
-        print(f"== {card.name}（{card.market} {card.code}）", flush=True)
+    from concurrent.futures import ThreadPoolExecutor
+    from .llm import deadline
+
+    end = time.monotonic() + args.budget_minutes * 60
+
+    def process(card):
+        now = time.monotonic()
+        if end - now < 30:
+            print(f"!! 预算不足，待补 {card.market} {card.code}")
+            return False
+        token = deadline.set(min(end, now + 240))
         try:
+            print(f"== {card.name}（{card.market} {card.code}）", flush=True)
             ok, line = _debate_one(card)
-        except Exception as exc:                # 单张失败不拖垮其余
-            ok, line = False, f"{type(exc).__name__}: {exc}"
-        print(f"  {'✓' if ok else '✗'} {line}", flush=True)
-        failed += 0 if ok else 1
-    return 1 if failed else 0
+            print(f"  {card.code} {'✓' if ok else '✗'} {line}", flush=True)
+            if ok:
+                return True
+        except Exception as exc:
+            print(f"  {card.code} ✗ {type(exc).__name__}")
+        finally:
+            deadline.reset(token)
+        # 从原卡重新加载，只记失败时间，不能把未完成的判断写回去。
+        from datetime import datetime
+        saved = Card.load(card.market, card.code)
+        saved.market_context["debate_failed_at"] = datetime.now().isoformat(timespec="seconds")
+        saved.save()
+        return False
+
+    # 每个任务只写自己的卡，启动时重查总预算。默认仍串行。
+    workers = getattr(args, "workers", 1)
+    if workers == 1:
+        results = list(map(process, todo))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(process, todo))
+    pending = [c.code for c, ok in zip(todo, results) if not ok]
+    if pending:
+        print("!! 对辩未完成：" + "、".join(pending))
+        return 1
+    return 0
 
 
 def cmd_auto_judge(args: argparse.Namespace) -> int:
@@ -934,6 +963,7 @@ def cmd_auto_judge(args: argparse.Namespace) -> int:
     for card in pending:
         print(f"  {card.market} {card.code} {card.name}")
     print()
+    failed = False
     for card in pending:
         print(f"== {card.name}（{card.market} {card.code}）")
         ok = fill_judgment(card)
@@ -946,8 +976,9 @@ def cmd_auto_judge(args: argparse.Namespace) -> int:
                 for f in blocks[:3]:
                     print(f"    阻塞：{f}")
         else:
+            failed = True
             print(f"  ✗ 补全失败")
-    return 0
+    return int(failed)
 
 
 def cmd_evolve(args: argparse.Namespace) -> int:
@@ -1016,21 +1047,24 @@ def cmd_health(args: argparse.Namespace) -> int:
 
     给云端流水线在最后一步用：发现过期或缺失就返回 1，让这次运行显示为失败——
     以前数据面失败只会淹没在日志里，页面照常发布，看起来一切正常。
-    清单里的卡还要求 AI 对辩在有效期内：排序因子都没通过检验，对辩是清单里
+    所有活跃卡都要求 AI 对辩在有效期内：排序因子都没通过检验，对辩是清单里
     唯一区分彼此的依据，它静默停跑了十天没人知道（见 DebateTests）。
     """
     from .llm import configured, debate_stamp, debate_state
     from .shortlist import passes_gate
+    from .freshness import source_problems
 
     cards = _load_all_cards()
     if not cards:
         print("还没有卡片。")
         return 0
-    # 没配模型密钥的环境本来就不跑对辩，不检查
-    check_debate = configured()
+    # 生产运行缺密钥也必须告警，离线检查不要求配置模型。
+    check_debate = configured() or os.environ.get("GITHUB_ACTIONS") == "true"
     today = date.today()
     cutoff = today - timedelta(days=args.stale_days)
     problems: list[str] = []
+    if check_debate and not configured():
+        problems.append("生产对辩未配置模型密钥")
     print(f"{'卡片':<16}{'行情日':<12}{'状态':<6}{'RSI':>5}{'量能':>6}{'估值':>6}{'增减持':>7}"
           f"{'扫描日':<12}{'对辩':<8}{'清单'}")
     for card in sorted(cards, key=lambda c: (c.market, c.code)):
@@ -1040,7 +1074,7 @@ def cmd_health(args: argparse.Namespace) -> int:
         scans = card.scans or {}
         quote_day = _as_of_day(context.get("as_of"))
         quote = quote_day.isoformat() if quote_day else "无"
-        if quote_day is None or quote_day < cutoff:
+        if quote_day is None or not cutoff <= quote_day <= today:
             problems.append(f"{card.market} {card.code} {card.name}：行情停在 {quote}")
         rsi = execution.get("rsi")
         volume = (inputs.get("volume") or {}).get("trend") or ""
@@ -1051,7 +1085,7 @@ def cmd_health(args: argparse.Namespace) -> int:
         # 数据，不算问题）。线上出过：两张卡的面因接口 502 失败，旧值还在，检查没发现。
         for label, section in (("执行层（流动性/RSI）", execution), ("输入补全（估值/量能）", inputs)):
             stamp = _as_of_day(section.get("as_of"))
-            if stamp is None or stamp < cutoff:
+            if stamp is None or not cutoff <= stamp <= today:
                 problems.append(f"{card.market} {card.code} {card.name}：{label}的数据停在 "
                                 f"{section.get('as_of') or '从未'}")
         if card.market == "A":
@@ -1070,9 +1104,11 @@ def cmd_health(args: argparse.Namespace) -> int:
                 stamp = _as_of_day((face or {}).get("as_of"))
                 if not stamp or not cutoff <= stamp <= today:
                     problems.append(f"{card.code} {label}抓取时间过期或缺失")
+        for reason in source_problems(card):
+            problems.append(f"{card.market} {card.code} {card.name}：{reason}")
         in_list = passes_gate(card)
         debate_cell = "—"
-        if in_list and check_debate:
+        if check_debate and card.status not in ("降级", "淘汰"):
             state = debate_state(card)
             stamp = debate_stamp(card.debate)
             debate_cell = {"missing": "无", "stale": f"旧{stamp or '?'}"}.get(state, stamp)
@@ -1122,13 +1158,16 @@ def cmd_discover_new(args: argparse.Namespace) -> int:
         print(f"!! 降级/淘汰的卡片已有 {parked} 张：它们仍每天刷新、占流水线时间。"
               f"建议人工清理：把卡片移到 cards/_archive/（快照和预测日志里仍有记录）")
     from .intake import scan
+    failed = False
     for market in ([args.market] if getattr(args, "market", None) else ["A", "HK"]):
-        created.extend(scan(market, args, _load_all_cards(), CARD_DIR, _odds_screen, discover))
+        made, errors = scan(market, args, _load_all_cards(), CARD_DIR, _odds_screen, discover)
+        created.extend(made)
+        failed |= bool(errors)
     for line in created:
         print(f"新立项 {line}（下一步会自动补数据与判断）")
     if not created:
         print("没有需要新立项的候选。")
-    return 0
+    return int(failed)
 
 
 def cmd_backtest_report(args: argparse.Namespace) -> int:
@@ -1466,6 +1505,9 @@ def main(argv: list[str] | None = None) -> int:
                       help="对辩超过这么多天就算过期（默认 3）")
     p_db.add_argument("--budget-minutes", type=float, default=20,
                       help="总时长预算，用完就停、剩下的下次再跑（默认 20）")
+    p_db.add_argument("--workers", type=int, choices=(1, 2),
+                      default=2 if os.environ.get("GITHUB_ACTIONS") == "true" else 1,
+                      help="同一时间处理的卡片数（本机 1，Actions 2）")
     p_db.set_defaults(func=cmd_debate)
 
     p_odds = sub.add_parser("odds", help="高赔率候选：结构条件筛选 + 10x 需要什么为真")

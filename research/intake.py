@@ -107,4 +107,4 @@ def scan(market, args, cards, root, screen, discover):
         save()
     save("部分失败" if errors else "完成")
     print(market, batches, Counter(r["reason"] for r in rows), errors)
-    return created
+    return created, errors

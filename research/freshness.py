@@ -27,3 +27,36 @@ def parse_day(value):
 def recent(value, days=3):
     day = parse_day(value)
     return day is not None and timedelta() <= date.today() - day <= timedelta(days=days)
+
+
+def source_problems(card):
+    """看有效数据行日期，抓取时间不能替代成交日。供清单、页面和 health 共用。"""
+    from .commodity import WATCHLIST
+    context = card.market_context or {}
+    problems = []
+    if context.get("refresh_failures"):
+        problems.append("刷新失败，旧值待核 " + "、".join(context["refresh_failures"]))
+    if card.market == "A":
+        for label, stamp in (
+            ("参考线", context.get("bars_as_of")),
+            ("行业共振", (context.get("refreshed") or {}).get("行业共振")),
+            ("量能", ((card.inputs or {}).get("volume") or {}).get("as_of")),
+            ("成交额", ((card.execution or {}).get("liquidity") or {}).get("as_of")),
+        ):
+            if not recent(stamp):
+                problems.append(f"{label}过期或缺失 {stamp or '未知'}")
+        if ((card.execution or {}).get("liquidity") or {}).get("verified") is not True:
+            problems.append("成交额单位未核")
+    scans = (card.scans or {}).get("segment_as_of") or {}
+    for key in ("risks", "holders", "governance" if card.market == "A" else "business"):
+        if not recent(scans.get(key)):
+            label = {"risks": "风险公告", "holders": "增减持", "governance": "治理", "business": "经营回顾"}[key]
+            problems.append(f"{label}过期或缺失 {scans.get(key) or '未知'}")
+    items = (card.commodities or {}).get("items") or {}
+    for spec in WATCHLIST.get(card.code, []):
+        symbol = spec["symbol"]
+        item = items.get(symbol) or {}
+        day = item.get("day")
+        if not recent(day) or not item.get("latest"):
+            problems.append(f"商品 {symbol} 过期或缺失 {day or '未知'}")
+    return problems

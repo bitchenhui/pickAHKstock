@@ -145,9 +145,21 @@ def reference_levels(code: str, years: list[int] | None = None) -> dict:
     if years is None:
         today = date.today()
         years = [today.year - 1, today.year]
-    bars = fetch_daily_history(code, years)
-    if not bars:
-        raise ThsError(f"没有取到 {code} 的日线")
+    from .freshness import recent
+    from .execution import raw_bars
+    source = THS_LINE.format(code=code, year=years[-1])
+    try:
+        bars = fetch_daily_history(code, years)
+    except ThsError:
+        bars = []
+    if len(bars) < 15 or not recent(bars[-1]["day"]):
+        bars = raw_bars(code, date.today())
+        if not bars or not recent(bars[-1]["day"]):
+            raise ThsError(f"{code} 无新鲜不复权日线")
+        source = bars[-1]["source"]
+    if len({b["day"] for b in bars[-15:]}) != 15 or not all(
+            0 < b["low"] <= b["close"] <= b["high"] for b in bars[-15:]):
+        raise ThsError(f"{code} 日线数量或价格异常")
     close = bars[-1]["close"]
     value = atr(bars)
     if not value:
@@ -156,7 +168,7 @@ def reference_levels(code: str, years: list[int] | None = None) -> dict:
             "atr_pct": round(value / close * 100, 2),
             "stop_reference": round(close - 2 * value, 3),
             "bars": len(bars), "last_day": bars[-1]["day"],
-            "source": THS_LINE.format(code=code, year=years[-1])}
+            "source": source}
 
 
 def fetch_profit_forecast(code: str) -> list[dict]:

@@ -217,8 +217,10 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
         try:
             value = func(*args, **kwargs)
         except Exception as exc:      # 每面独立成败，一个接口不拖垮其余
+            card.market_context.setdefault("refresh_failures", {})[face] = date.today().isoformat()
             result.steps.append(Step(face, "fail", f"{type(exc).__name__}: {exc}"))
             return None
+        card.market_context.get("refresh_failures", {}).pop(face, None)
         card.market_context.setdefault("refreshed", {})[face] = date.today().isoformat()
         elapsed = time.monotonic() - started
         result.steps.append(Step(face, "ok", f"{elapsed:.0f}s" if elapsed >= 5 else ""))
@@ -233,14 +235,6 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
         result.steps.append(Step("参考线与市场状态", "skip", "港股无 THS 日线，ATR 参考线不适用"))
     run("分析师预期", fill_expectations, card)
     run("资本轨迹与同业", fill_context, card)
-    run("行业共振", fill_industry, card, period=period)
-    from .commodity import WATCHLIST, fill_commodities
-
-    if card.code in WATCHLIST:
-        run("盯的价格", fill_commodities, card)
-    else:
-        result.steps.append(Step(
-            "盯的价格", "skip", f"{card.code} 不在价格映射表（WATCHLIST），该盯什么价需要人定"))
     from .execution import fill_execution
     from .inputs import fill_inputs, holder_changes
 
@@ -252,10 +246,23 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
         scans, scan_steps = collect_scans(card, days=days)
         card.scans = scans
         result.steps.extend(scan_steps)
+        for step in scan_steps:
+            if step.status == "fail":
+                card.market_context.setdefault("refresh_failures", {})[step.face] = date.today().isoformat()
+            elif step.status == "scan":
+                card.market_context.get("refresh_failures", {}).pop(step.face, None)
         if card.inputs:
             card.inputs["holders"] = holder_changes(scans)
         persist()
 
+    run("行业共振", fill_industry, card, period=period)
+    from .commodity import WATCHLIST, fill_commodities
+
+    if card.code in WATCHLIST:
+        run("盯的价格", fill_commodities, card)
+    else:
+        result.steps.append(Step(
+            "盯的价格", "skip", f"{card.code} 不在价格映射表（WATCHLIST），该盯什么价需要人定"))
     persist()
     return result
 

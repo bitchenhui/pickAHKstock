@@ -386,6 +386,9 @@ class IncrementalSaveTests(unittest.TestCase):
 
 class HealthTests(unittest.TestCase):
     def setUp(self):
+        env = unittest.mock.patch.dict(os.environ, GITHUB_ACTIONS="false", LLM_API_KEY="")
+        env.start()
+        self.addCleanup(env.stop)
         import research.card as card_mod
         from research import tracking
 
@@ -407,14 +410,20 @@ class HealthTests(unittest.TestCase):
 
     def write(self, name="A_600001", **overrides):
         card = Card(market="A", code="600001", name="测试", status="观察", view="判断")
-        card.market_context = {"as_of": date.today().strftime("%Y%m%d%H%M%S")}
+        day = date.today().isoformat()
+        card.market_context = {"as_of": date.today().strftime("%Y%m%d%H%M%S"),
+                               "bars_as_of": day, "refreshed": {"行业共振": day}}
         card.execution = {"rsi": 50.0, "as_of": date.today().isoformat()}
         card.inputs = {"valuation": {"status": "有数据"}, "volume": {"trend": "持平"},
                        "holders": {"net_signal": 0}, "as_of": date.today().isoformat()}
         card.expectations = card.capital = {"as_of": date.today().isoformat()}
-        card.scans = {"as_of": date.today().isoformat(), "days": 240}
+        card.scans = {"as_of": day, "days": 240,
+                      "segment_as_of": {"risks": day, "holders": day, "governance": day}}
+        card.debate = {"verdict": "观察", "as_of": day}
         for field, value in overrides.items():
             setattr(card, field, value)
+        card.execution.setdefault("liquidity", dict(verified=True, as_of=day))
+        card.inputs.setdefault("volume", {})["as_of"] = day
         card.save()
         return card
 
@@ -422,6 +431,14 @@ class HealthTests(unittest.TestCase):
         self.write()
         with unittest.mock.patch("sys.stdout"):
             self.assertEqual(cli.cmd_health(self.args()), 0)
+
+    def test_unlisted_debate_and_production_key_checked(self):
+        self.write(debate={"verdict": "观察", "as_of": "2020-01-01"})
+        with unittest.mock.patch("sys.stdout"), unittest.mock.patch.dict(os.environ, LLM_API_KEY="k"):
+            self.assertEqual(cli.cmd_health(self.args()), 1)
+        self.write()
+        with unittest.mock.patch("sys.stdout"), unittest.mock.patch.dict(os.environ, GITHUB_ACTIONS="true"):
+            self.assertEqual(cli.cmd_health(self.args()), 1)
 
     def test_stale_quote_fails_the_check(self):
         self.write(market_context={"as_of": "20261111150000"})
@@ -451,7 +468,7 @@ class HealthTests(unittest.TestCase):
     def test_listed_card_without_a_fresh_debate_fails_the_check(self):
         import research.shortlist as shortlist
 
-        self.write()
+        self.write(debate={})
         env = dict(os.environ, LLM_API_KEY="k")
         with unittest.mock.patch.dict("os.environ", env), \
              unittest.mock.patch.object(shortlist, "passes_gate", return_value=True), \
@@ -465,7 +482,7 @@ class HealthTests(unittest.TestCase):
     def test_debate_is_not_required_without_a_model_key(self):
         import research.shortlist as shortlist
 
-        self.write()
+        self.write(debate={})
         env = {k: v for k, v in os.environ.items() if k != "LLM_API_KEY"}
         with unittest.mock.patch.dict("os.environ", env, clear=True), \
              unittest.mock.patch.object(shortlist, "passes_gate", return_value=True), \
@@ -576,7 +593,7 @@ class DebateTests(unittest.TestCase):
              unittest.mock.patch.object(llm, "analyze", fake_analyze), \
              unittest.mock.patch("time.monotonic", side_effect=lambda: next(clock)), \
              unittest.mock.patch("sys.stdout"):
-            self.assertEqual(cli.cmd_debate(self.args(budget_minutes=5)), 0)
+            self.assertEqual(cli.cmd_debate(self.args(budget_minutes=5)), 1)
         self.assertEqual(calls, ["600001"])                        # 其余留到下次
 
     def test_command_skips_without_a_key(self):

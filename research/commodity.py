@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import json
 import warnings
+import subprocess
+import sys
+import time
+import math
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -60,8 +64,32 @@ def _fetch_daily(start: str, end: str, symbols: list[str]) -> list[dict]:
     return rows
 
 
+def _bounded_daily(start, end, symbol):
+    """第三方库内部会逐日重试。用子进程设置硬上限，不让后台线程继续请求。"""
+    marker = CACHE_DIR / f"{symbol}.failed"
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    if marker.exists() and 0 <= time.time() - marker.stat().st_mtime < 1800:
+        raise RuntimeError(f"{symbol} 近期抓取失败，冷却中")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "research.commodity", start, end, symbol],
+            capture_output=True, text=True, timeout=25, check=True)
+        rows = json.loads(result.stdout)
+        if not rows or not all(r["symbol"] == symbol and math.isfinite(r["price"])
+                               and r["price"] > 0 and start <= r["day"].replace("-", "") <= end
+                               for r in rows):
+            raise RuntimeError(f"{symbol} 现货价缺失或异常")
+        if (date.today() - date.fromisoformat(rows[-1]["day"])).days > 3:
+            raise RuntimeError(f"{symbol} 现货价过期")
+    except Exception:
+        marker.touch()
+        raise
+    marker.unlink(missing_ok=True)
+    return rows
+
+
 def series(symbol: str, lookback_days: int = 400) -> list[dict]:
-    """某品种的现货价序列（带落盘缓存，增量补齐）。
+    """某品种的现货价序列（保留历史，增量仅抓最近数日）。
 
     缓存存全量并集：下次只取「缓存最后一天 → 今天」的增量，
     避免每次都逐日重拉（akshare 这个接口对区间内每个交易日各请求一次）。
@@ -74,21 +102,26 @@ def series(symbol: str, lookback_days: int = 400) -> list[dict]:
                       if row.get("symbol") == symbol]
         except (ValueError, OSError):
             cached = []
-    start = date.today() - timedelta(days=lookback_days)
+    # 优先恢复最近成交，历史大缺口不可让 400 日回补堵住当天更新。
+    start = date.today() - timedelta(days=min(lookback_days, 4))
     if cached:
         last = date.fromisoformat(cached[-1]["day"])
-        if last >= date.today() - timedelta(days=2):
+        latest_weekday = date.today() - timedelta(days=max(0, date.today().weekday() - 4))
+        if latest_weekday <= last <= date.today():
             return cached
-        start = last + timedelta(days=1)
-    fresh = _fetch_daily(start.strftime("%Y%m%d"), date.today().strftime("%Y%m%d"), [symbol])
-    if not fresh and not cached:
-        raise RuntimeError(f"{symbol} 现货价未取到")
+        if last > date.today():
+            raise RuntimeError(f"{symbol} 缓存日期异常")
+        start = max(start, last + timedelta(days=1))
+    fresh = _bounded_daily(start.strftime("%Y%m%d"), date.today().strftime("%Y%m%d"), symbol)
     merged = {row["day"]: row for row in cached}
     for row in fresh:
         merged[row["day"]] = row
     out = [merged[key] for key in sorted(merged)]
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", dir=CACHE_DIR, delete=False) as tmp:
+        json.dump(out, tmp)
+    Path(tmp.name).replace(cache_file)
     return out
 
 
@@ -99,6 +132,11 @@ def changes(rows: list[dict]) -> dict:
     """
     if not rows:
         return {}
+    # 长断档之前的历史仍在缓存，不能拼成连续的 30/250 日窗口。
+    for i in range(len(rows) - 1, 0, -1):
+        if (date.fromisoformat(rows[i]["day"]) - date.fromisoformat(rows[i-1]["day"])).days > 5:
+            rows = rows[i:]
+            break
     prices = [row["price"] for row in rows]
     latest_day, latest = rows[-1]["day"], prices[-1]
 
@@ -131,12 +169,34 @@ def fill_commodities(card) -> dict:
     from datetime import date as _date
 
     out: dict = {"as_of": _date.today().isoformat(), "source": SOURCE, "items": {}}
+    failures = []
     for item in watch:
-        rows = series(item["symbol"])
+        try:
+            rows = series(item["symbol"])
+        except Exception as exc:
+            failures.append(f"{item['symbol']} {type(exc).__name__}")
+            previous = ((card.commodities or {}).get("items") or {}).get(item["symbol"])
+            if previous:
+                out["items"][item["symbol"]] = previous
+            continue
         stats = changes(rows)
         stats["name"] = item["name"]
         stats["symbol"] = item["symbol"]
         stats["series_tail"] = rows[-10:]     # 最近 10 个点，供渲染画迷你走势
         out["items"][item["symbol"]] = stats
+    out["as_of"] = min((item.get("day") or "" for item in out["items"].values()), default="")
+    if failures:
+        if len(out["items"]) < len(watch):
+            out["as_of"] = ""
+        out["failures"] = failures
+        card.commodities = out
+        raise RuntimeError("现货价未刷新，保留已有报价：" + "、".join(failures))
     card.commodities = out
     return out
+
+
+if __name__ == "__main__":
+    from contextlib import redirect_stdout
+    with redirect_stdout(sys.stderr):
+        result = _fetch_daily(sys.argv[1], sys.argv[2], [sys.argv[3]])
+    print(json.dumps(result))

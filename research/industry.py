@@ -92,10 +92,16 @@ def industry_map(level: str = "second", refresh: bool = False) -> dict[str, str]
         except ValueError:
             pass
 
-    import akshare as ak
     from concurrent.futures import ThreadPoolExecutor
 
-    lists = _sw_lists()
+    marker = cache_file.with_suffix(".failed")
+    if not refresh and marker.exists() and 0 <= time.time() - marker.stat().st_mtime < 900:
+        raise IndustryError("申万映射暂不可用，15 分钟内不重复抓全市场")
+    try:
+        lists = _sw_lists()
+    except Exception:
+        marker.touch()
+        raise
     mapping: dict[str, str] = {}
     errors: list[str] = []
 
@@ -103,7 +109,10 @@ def industry_map(level: str = "second", refresh: bool = False) -> dict[str, str]
         code, name = item
         for attempt in range(3):
             try:
-                return code, name, _sw_constituents(code), ""
+                members = _sw_constituents(code)
+                if not members:
+                    return code, name, [], f"{code} {name}：无成分股"
+                return code, name, members, ""
             except Exception as exc:  # 网络抖动重试
                 if attempt == 2:
                     return code, name, [], f"{code} {name}：{type(exc).__name__}"
@@ -119,11 +128,12 @@ def industry_map(level: str = "second", refresh: bool = False) -> dict[str, str]
             for member in members:
                 mapping[member] = name
 
-    if not mapping:
-        raise IndustryError("行业成分股一个都没取到")
-    cache_file.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
-    if errors:
+    if not mapping or errors:
+        marker.touch()
         (CACHE_DIR / f"sw_{level}_errors.txt").write_text("\n".join(errors), encoding="utf-8")
+        raise IndustryError(f"行业成分股映射不完整，失败 {len(errors)} 个行业")
+    marker.unlink(missing_ok=True)
+    cache_file.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
     return mapping
 
 
@@ -219,7 +229,6 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
 
     pairs 是**主指标口径**下的全池数据（每家公司一条），行业归属从申万成分表查。
     """
-    mapping = industry_map(level)
     result = Resonance(code=code, name=name, level=level, industry=industry,
                         report_period=report_period or "",
                         source="申万%s行业成分股 + 东方财富业绩预告" % LEVELS[level])
@@ -232,6 +241,7 @@ def resonance_from_pairs(code: str, pairs: list[tuple[str, float]],
         result.verdict = "不在预告池"
         result.note = "该公司该报告期没有预告记录，无法判断共振"
         return result
+    mapping = industry_map(level)
     if not industry:
         industry = mapping.get(code, "")
         result.industry = industry

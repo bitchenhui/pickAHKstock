@@ -31,7 +31,7 @@ def raw_bars(code, today):
     try:
         frame = ak.stock_zh_a_hist(symbol=code, start_date=start, end_date=end, adjust="", timeout=10)
         bars = [{"day": str(r["日期"])[:10], "volume": float(r["成交量"]),
-                 "amount": float(r["成交额"]), "low": float(r["最低"]), "high": float(r["最高"]),
+                 "close": float(r["收盘"]), "amount": float(r["成交额"]), "low": float(r["最低"]), "high": float(r["最高"]),
                  "source": "东财不复权日线"} for r in frame.to_dict("records")]
     except Exception:
         bars = []
@@ -39,7 +39,7 @@ def raw_bars(code, today):
         symbol = ("sh" if code.startswith("6") else "sz") + code
         frame = ak.stock_zh_a_daily(symbol=symbol, start_date=start, end_date=end, adjust="")
         bars = [{"day": str(r["date"])[:10], "volume": float(r["volume"]),
-                 "amount": float(r["amount"]), "low": float(r["low"]), "high": float(r["high"]),
+                 "close": float(r["close"]), "amount": float(r["amount"]), "low": float(r["low"]), "high": float(r["high"]),
                  "source": "新浪不复权日线"} for r in frame.to_dict("records")]
     return sorted(bars, key=lambda r: r["day"])
 
