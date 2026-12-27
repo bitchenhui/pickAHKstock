@@ -126,7 +126,20 @@
       "caveat": "港股系数照搬 A 股 0.5×（A 股十三期检验的值），未在港股事件池单独验证"
     },
     "pe": 68.38,
-    "pb": 0.61
+    "pb": 0.61,
+    "refreshed": {
+      "行情快照": "2026-12-27",
+      "财务序列": "2026-12-27",
+      "分析师预期": "2026-12-27",
+      "资本轨迹与同业": "2026-12-27",
+      "执行层（流动性/相对强度/RSI）": "2026-12-27",
+      "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-27",
+      "行业共振": "2026-12-27"
+    },
+    "refresh_failures": {
+      "盯的价格": "2026-12-27"
+    },
+    "debate_failed_at": "2026-12-27T22:43:31"
   },
   "financials": {
     "path": "已盈利",
@@ -350,7 +363,7 @@
     "working_capital_note": "尚未取得：应收与存货周转天数（接口有 ACCOUNTS_RECE_TDAYS / INVENTORY_TDAYS 但本次未取）、存货跌价准备规模、资本开支与在建工程。锂价上行期存货增值会美化利润，回落期则反向冲击——这是本卡最该补但还没补的一块。",
     "path_evidence": [],
     "notes": [
-      "财务序列已于 2026-12-25 取自 https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_HKF10_FN_MAININDICATOR&filter=(SECURITY_CODE=\"09696\")"
+      "财务序列已于 2026-12-27 取自 https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_HKF10_FN_MAININDICATOR&filter=(SECURITY_CODE=\"09696\")"
     ]
   },
   "catalysts": [
@@ -483,8 +496,9 @@
     "source": "",
     "notes": [
       "同花顺盈利预测取不到：XMLSyntaxError（该接口只覆盖 A 股，港股无此源）",
-      "无机构覆盖：预期这条证据缺失，不等于基本面差"
-    ]
+      "未取得机构覆盖数据：预期这条证据缺失，不等于基本面差"
+    ],
+    "as_of": "2026-12-27"
   },
   "capital": {
     "code": "09696",
@@ -531,23 +545,24 @@
   },
   "industry_context": {
     "code": "09696",
-    "industry": "",
+    "industry": "一般金属及矿石",
     "level": "hk",
     "market": "HK",
     "report_period": "120 天窗口",
-    "peers_with_forecast": 0,
-    "peers_same_sign": 0,
-    "peers_up": 0,
-    "peers_down": 0,
-    "same_sign_rate": 0.0,
-    "verdict": "单点不可辨",
-    "note": "港股池子小（120 天约 20 家披露），同行业只有 0 家，判不了共振",
-    "pool_size": 20,
+    "peers_with_forecast": 5,
+    "peers_same_sign": 3,
+    "peers_up": 3,
+    "peers_down": 2,
+    "same_sign_rate": 0.6,
+    "verdict": "介于两者之间",
+    "note": "同行业 3/5 家同向，共振度居中",
+    "pool_size": 234,
     "source": "东方财富港股公司资料（所属行业）+ 港股披露易公告",
-    "caveat": "港股行业口径与申万不同，只能在港股内部横向比较；披露公司数远少于 A 股，行业样本常常不够"
+    "caveat": "港股行业口径与申万不同，只能在港股内部横向比较；披露公司数远少于 A 股，行业样本常常不够",
+    "exclude_self": true
   },
   "commodities": {
-    "as_of": "2026-12-25",
+    "as_of": "2026-11-25",
     "source": "akshare futures_spot_price_daily（期货品种对应现货价）",
     "items": {
       "LC": {
@@ -615,30 +630,35 @@
           }
         ]
       }
-    }
+    },
+    "failures": [
+      "LC RuntimeError"
+    ]
   },
   "execution": {
-    "as_of": "2026-12-25",
+    "as_of": "2026-12-27",
     "stake": 20000.0,
     "liquidity": {
       "avg_turnover": 28076640.0,
-      "stake": 20000.0,
-      "ratio": 1403.8,
-      "level": "无忧",
-      "note": "单日成交额口径（港股无日线额缓存）：日均额为单笔的 1404 倍：小资金进出无冲击"
+      "stake": null,
+      "level": "未评估",
+      "note": "单日成交额口径（港股无日线额缓存）：20 日均成交额 0.28 亿；规则：单笔不超过其 5%",
+      "verified": false,
+      "as_of": "2026/12/24 11:59:59",
+      "source": "腾讯快照"
     },
     "strength": {
       "window": 60,
-      "stock_return": -29.4,
-      "index_return": -7.8,
-      "rs": -21.6,
+      "stock_return": -29.1,
+      "index_return": -7.4,
+      "rs": -21.7,
       "as_of": "2026-12-24",
       "note": "跑输大盘（60 日，前复权）"
     },
     "rsi": 56.97674418604652
   },
   "inputs": {
-    "as_of": "2026-12-25",
+    "as_of": "2026-12-27",
     "valuation": {
       "status": "无数据",
       "note": "估值历史接口只覆盖 A 股"
@@ -686,13 +706,14 @@
     "facts": [
       "公司属于「已盈利」还是「未盈利」路径：已盈利",
       "公司实际收到的钱：—（这是最硬的一条，纸面利润可以修饰，收到的钱很难）",
+      "一半一半，行业的成分更多",
       "碳酸锂报价过期或缺失",
-      "最近有 22 条风险公告要看（每条都要点开原文看，标题扫描会误报）"
+      "最近有 20 条风险公告要看（每条都要点开原文看，标题扫描会误报）"
     ],
     "watch": [
       "2026Q4 业绩公告与碳酸锂价格复核（2027-03-31）——到点要核对",
       "2026 年报（销量、单位成本、非经常性损益明细）（2027-03-31）——到点要核对",
-      "跟大盘比：弱 -21.6 个百分点（转弱时要重新看判断还成不成立）",
+      "跟大盘比：弱 -21.7 个百分点（转弱时要重新看判断还成不成立）",
       "大盘现在震荡（这种行情里这类股票跌起来更凶，仓位要打折）"
     ],
     "decide": [
@@ -878,22 +899,6 @@
         "published": "2026-10-25",
         "url": "https://data.eastmoney.com/notices/detail/09696/AN202610251830894566.html",
         "category": "监管问询"
-      },
-      {
-        "code": "09696",
-        "name": "天齐锂业",
-        "title": "海外监管公告 - 2026年半年度非经营性资金占用及其他关联资金往来情况汇总表",
-        "published": "2026-08-27",
-        "url": "https://data.eastmoney.com/notices/detail/09696/AN202608271828556517.html",
-        "category": "监管问询"
-      },
-      {
-        "code": "09696",
-        "name": "天齐锂业",
-        "title": "海外监管公告 - 关于质量回报双提升行动方案的进展公告",
-        "published": "2026-08-27",
-        "url": "https://data.eastmoney.com/notices/detail/09696/AN202608271828556384.html",
-        "category": "监管问询"
       }
     ],
     "business": {
@@ -993,11 +998,11 @@
       }
     ],
     "days": 120,
-    "as_of": "2026-12-25",
+    "as_of": "2026-12-27",
     "segment_as_of": {
-      "risks": "2026-12-25",
-      "holders": "2026-12-25",
-      "business": "2026-12-25"
+      "risks": "2026-12-27",
+      "holders": "2026-12-27",
+      "business": "2026-12-27"
     }
   },
   "risks": [
@@ -1097,6 +1102,6 @@
     }
   ],
   "created": "2026-10-29",
-  "updated": "2026-12-25",
+  "updated": "2026-12-27",
   "derived_level": "证据充分"
 }
