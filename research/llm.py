@@ -294,31 +294,26 @@ def _call_anthropic(base_url: str, api_key: str, model: str, system: str,
 
 def _call_openai(base_url: str, api_key: str, model: str, system: str,
                   user: str) -> str:
-    import time as _time
-    for attempt in range(3):
-        response = requests.post(
-            f"{base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}",
-                     "Content-Type": "application/json"},
-            json={"model": model, "max_tokens": 8192, "temperature": 0.3,
-                  "messages": [{"role": "system", "content": system},
-                               {"role": "user", "content": user}]},
-            timeout=request_timeout())
-        response.raise_for_status()
-        payload = response.json()
-        choices = payload.get("choices") or []
-        if not choices:
-            print("模型空答：无候选")
-            _time.sleep(3)
-            continue
-        content = (choices[0].get("message") or {}).get("content") or ""
-        content = content.strip()
-        if content:              # 推理模型可能首轮 content 为空（token 耗在推理）
-            return content
-        reason = choices[0].get("finish_reason")
-        print("模型空答：", reason if reason in ("stop", "length", "content_filter") else "原因未知")
-        _time.sleep(3)           # 空结果 → 等几秒重试
-    return ""
+    response = requests.post(
+        f"{base_url.rstrip('/')}/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}",
+                 "Content-Type": "application/json"},
+        json={"model": model, "max_tokens": 8192, "temperature": 0.3,
+              "messages": [{"role": "system", "content": system},
+                           {"role": "user", "content": user}]},
+        timeout=request_timeout())
+    response.raise_for_status()
+    payload = response.json()
+    choices = payload.get("choices") or []
+    if not choices:
+        raise LLMError("模型空答：无候选")
+    reason = choices[0].get("finish_reason")
+    if reason in ("length", "content_filter"):
+        raise LLMError(f"模型输出未完成：{reason}")
+    content = (choices[0].get("message") or {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise LLMError("模型空答：无正文")
+    return content.strip()
 
 
 def _call(system: str, user: str) -> str:
@@ -346,23 +341,28 @@ def _compact_facts(facts: str) -> str:
 def debate(card: Card, *, compact=False) -> Debate:
     """跑一轮多空对辩。任一环节失败、或模型返回空内容，即抛错（调用方决定回落）。
 
-    推理型模型有时把输出额度都花在推理上，正文返回空字符串（_call 重试三次仍空时
-    返回 ""）。空内容不能当成功：实测出现过「命令显示成功、结论却是空的」，还把
-    卡片上原来完整的对辩覆盖掉了。
+    不在同一阶段重发空答或截断请求，阶段失败时保留原判断。
     """
     if not configured():
         raise LLMError("未配置 LLM_API_KEY")
     facts = _card_facts(card)
     if compact:
         facts = _compact_facts(facts)
-    bull = _call("你是有经验的买方分析师，只用给定事实。", BULL_PROMPT.format(facts=facts)).strip()
-    if not bull:
-        raise LLMError("多方论证为空")
-    bear = _call("你是有经验的卖方分析师，只用给定事实。", BEAR_PROMPT.format(facts=facts)).strip()
-    if not bear:
-        raise LLMError("空方论证为空")
-    raw = _call("你是最终决策者，只用给定事实。",
-                SYNTH_PROMPT.format(facts=facts, bull=bull, bear=bear)).strip()
+    def stage(label, role, prompt):
+        try:
+            content = _call(role, prompt).strip()
+        except LLMError as exc:
+            raise LLMError(f"{label}：{exc}") from exc
+        except requests.RequestException as exc:
+            raise LLMError(f"{label}：{type(exc).__name__}") from exc
+        if not content:
+            raise LLMError(f"{label}论证为空")
+        return content
+
+    bull = stage("多方", "你是有经验的买方分析师，只用给定事实。", BULL_PROMPT.format(facts=facts))
+    bear = stage("空方", "你是有经验的卖方分析师，只用给定事实。", BEAR_PROMPT.format(facts=facts))
+    raw = stage("合成", "你是最终决策者，只用给定事实。",
+                SYNTH_PROMPT.format(facts=facts, bull=bull, bear=bear))
     verdict: dict = {}
     try:
         start, end = raw.find("{"), raw.rfind("}")

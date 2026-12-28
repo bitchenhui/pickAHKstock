@@ -16,8 +16,8 @@ on:
     - cron: "0 0 * * 1-5"
   workflow_dispatch:
     inputs:
-      retry_002044:
-        description: 仅补刷 12 月 28 日失败的 A 002044 对辩，须同时勾选 render_only
+      source_probe:
+        description: 并行只读探测公开源，无模型，须同时勾选 render_only
         type: boolean
         default: false
       render_only:
@@ -35,6 +35,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  probe:
+    if: inputs.source_probe == true && inputs.render_only == true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 隔离探测公开源（不回写卡片）
+        run: HOME="$(mktemp -d)" timeout 250 python -u -m research.source_probe
+
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -45,18 +65,13 @@ jobs:
       TZ: Asia/Shanghai
       PYTHONPYCACHEPREFIX: /tmp/pycache
       PICKAHK_STAKE_CNY: ${{ vars.PICKAHK_STAKE_CNY }}
-      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
-      LLM_MODEL: ${{ secrets.LLM_MODEL }}
-      LLM_PROTOCOL: ${{ secrets.LLM_PROTOCOL }}
     steps:
       - uses: actions/checkout@v4
 
       - name: 核对发布分支
         run: |
-          if [ "${{ inputs.retry_002044 }}" = true ]; then
+          if [ "${{ inputs.source_probe }}" = true ]; then
             test "${{ inputs.render_only }}" = true
-            test "$GITHUB_RUN_ATTEMPT" = 1
           fi
           test "$GITHUB_REF" = refs/heads/master
           git fetch origin master
@@ -112,6 +127,11 @@ jobs:
 
       - name: AI 补判断
         if: inputs.render_only != true
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_PROTOCOL: ${{ secrets.LLM_PROTOCOL }}
         run: |
           timeout 900 python -m research.cli auto-judge || echo "!! auto-judge 超时或失败"
 
@@ -121,6 +141,11 @@ jobs:
       # 于是每张卡都被当成「已有对辩」而跳过（2026-11-24 之前一直如此）。
       - name: 多空对辩（缺的补、过期的重跑）
         if: inputs.render_only != true
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_PROTOCOL: ${{ secrets.LLM_PROTOCOL }}
         run: |
           timeout 1500 python -m research.cli debate --budget-minutes 20 || \
             echo "!! 有卡片的对辩没跑成，见上面的 ✗ 行"
@@ -129,16 +154,6 @@ jobs:
         if: inputs.render_only != true
         run: |
           timeout 600 python -m research.cli evolve || echo "!! evolve 超时或失败"
-
-      - name: 仅补刷美年健康上次超时
-        if: inputs.retry_002044 == true && inputs.render_only == true
-        run: timeout 390 python -c 'from research.cli import retry_002044; retry_002044()'
-
-      - name: 隔离实测公开数据源（只读，不回写卡片）
-        if: inputs.retry_002044 == true && inputs.render_only == true
-        run: |
-          unset LLM_API_KEY LLM_BASE_URL LLM_MODEL LLM_PROTOCOL PICKAHK_STAKE_CNY
-          HOME="$(mktemp -d)" timeout 250 python -u -m research.source_probe || echo "::warning::公开数据源探测未全部成功，查看分项"
 
       - name: 生成单卡笔记与汇总页
         run: |
@@ -214,7 +229,10 @@ jobs:
             echo "!! 卡片的提交没能推回 origin/master（见「提交刷新后的卡片」那一步的 !! 行）"
             exit 1
           fi
-          if [ "${{ inputs.render_only }}" != "true" ] || [ "${{ inputs.retry_002044 }}" = true ]; then
-            test ! -f /tmp/intake_failed
-            python -m research.cli health
-          fi
+      - name: 严格检查时效（含仅渲染发布）
+        if: always()
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          python -m research.cli health
+          test ! -f /tmp/intake_failed

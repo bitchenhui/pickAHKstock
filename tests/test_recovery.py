@@ -5,26 +5,24 @@ from research import cli, llm, shortlist
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_limit_to_failed_record(self):
-        card = Mock(market="A", code="002044", debate={"as_of": "2026-12-24"},
-                    market_context={"debate_failed_at": "2026-12-28T13:58:20"})
-        with patch.object(cli.Card, "load", return_value=card) as load, \
-                patch.object(llm, "configured", return_value=True), \
-                patch.object(llm, "debate_state", return_value="stale"), \
-                patch("research.freshness.recent", return_value=True), \
-                patch("research.freshness.source_problems", return_value=[]) as problems, \
-                patch.object(cli, "_debate_one", return_value=(True, "")) as run, \
-                patch("sys.stdout"):
-            cli.retry_002044()
-            load.assert_called_once_with("A", "002044")
-            problems.return_value = ["商品过期"]
-            with self.assertRaises(SystemExit):
-                cli.retry_002044()
-            problems.return_value = []
-            card.market_context.clear()
-            with self.assertRaises(SystemExit):
-                cli.retry_002044()
-            run.assert_called_once_with(card, compact=True)
+    def test_empty_and_truncated_responses_never_reposted(self):
+        for choices in ([], [{"message": {"content": " "}}],
+                        [{"finish_reason": "length", "message": {"content": ""}}],
+                        [{"finish_reason": "length", "message": {"content": "半截结论"}}],
+                        [{"finish_reason": "content_filter", "message": {}}]):
+            with patch.object(llm.requests, "post") as post:
+                post.return_value.json.return_value = {"choices": choices}
+                with self.assertRaises(llm.LLMError):
+                    llm._call_openai("https://example.invalid", "dummy", "test", "role", "facts")
+                self.assertEqual(post.call_count, 1)
+
+    def test_timeout_identifies_stage_without_request_details(self):
+        with patch.object(llm, "configured", return_value=True), \
+                patch.object(llm, "_card_facts", return_value=""), \
+                patch.object(llm, "_call", side_effect=["ok", llm.requests.ReadTimeout("private")]) as call:
+            with self.assertRaisesRegex(llm.LLMError, "^空方：ReadTimeout$"):
+                llm.debate(Mock())
+            self.assertEqual(call.call_count, 2)
 
     def test_compact_retry_keeps_quotes_without_legacy_values(self):
         facts = llm._compact_facts("情景·旧估值\n流动性：单日混均值\n盯的价格：新值\n研究主线：盈利")
