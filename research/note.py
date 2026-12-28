@@ -621,7 +621,7 @@ def note_fragment(card: Card) -> str:
             audit = resonance.get("coverage") or {}
             if audit:
                 caveat += (f"。申万已发布 {audit['indices']} 个指数、{audit['stocks']} 只成分股"
-                           f"（取自 {audit['fetched']}，核对指数 {audit['anchor']} 日线 {audit['quote_day']} · {_esc(audit.get("basis", "最新价"))}）"
+                           f"（取自 {audit['fetched']}，核对指数 {audit['anchor']} 日线 {audit['quote_day']} · {audit.get('basis', '最新价')}）"
                            f"。报告期 {resonance.get('report_period')}，可比预告匹配 "
                            f"{audit['mapped']}/{audit['pool']}，按当前成分统计")
         if not resonance.get("exclude_self"):
