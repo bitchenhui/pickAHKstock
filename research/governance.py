@@ -19,6 +19,16 @@ from datetime import date, timedelta
 import requests
 
 
+def governance_detail(item):
+    """旧卡原文保留，在呈现和模型输入处纠正区间汇总的含义。"""
+    detail = str(item.get("detail") or "")
+    if item.get("category") == "担保" and "统计区间" in detail:
+        detail = detail.split("，占归母净资产")[0]
+        if "非余额" not in detail:
+            detail += "（公告区间合计，非余额，分母待核）"
+    return detail
+
+
 class GovernanceError(RuntimeError):
     pass
 
@@ -233,7 +243,7 @@ def scan(code: str, name: str = "", market: str = "",
                     count = row.get("担保笔数")
                     amount = row.get("担保金额")
                     ratio = row.get("担保金融占净资产比例")
-                    unit_note = f"，占归母净资产 {ratio}%"
+                    unit_note = "（公告区间合计，非余额，分母待核）"
                 items.append(GovernanceItem(
                     category=category,
                     detail=f"统计区间 {row.get('公告统计区间')}：{count} 次，金额 {amount}（万元）{unit_note}",

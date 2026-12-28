@@ -14,7 +14,10 @@ from __future__ import annotations
 import html
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from .governance import governance_detail
+from .llm import DEBATE_MAX_AGE_DAYS
+from .shortlist import passes_gate
 from pathlib import Path
 
 from .card import Card, blocking, validate
@@ -395,7 +398,8 @@ def _commodity_rows(card: Card) -> str:
                 return "—"
             text = f"{value * 100:+.1f}%"
             return text + ("（短窗口）" if short else "")
-        position = stats.get("position_250d")
+        full = stats.get("chg_250d_short") is False and stats.get("chg_250d") is not None
+        position = stats.get("position_250d") if full else None
         position_text = "—" if position is None else f"{position * 100:.0f}%"
         trend = "".join("▁▂▃▄▅▆▇"[min(6, max(0, int((p - stats.get("low_250d", p))
                           / max(1e-9, (stats.get("high_250d", p) - stats.get("low_250d", p)))
@@ -404,8 +408,8 @@ def _commodity_rows(card: Card) -> str:
             f'<div class="kv"><span class="k">{_esc(stats.get("name", ""))}</span>'
             f'<span><b>{_esc(stats.get("latest", "—"))}</b>'
             f'（{_esc(stats.get("day", ""))}）｜30日 {_esc(_pct(stats.get("chg_30d"), stats.get("chg_30d_short")))}'
-            f'｜一年 {_esc(_pct(stats.get("chg_250d"), stats.get("chg_250d_short")))}'
-            f'｜一年区间位置 {position_text}'
+            + (f'｜250 日 {_esc(_pct(stats["chg_250d"]))} ｜250 日区间位置 {position_text}'
+               if full else '｜不足 250 日，不显示长期涨跌及区间位置')
             + (f'｜<span aria-hidden="true">{trend}</span>' if trend else "")
             + (f'<br>{_esc(stats["basis"])} · 元/吨' if stats.get("basis") else "")
             + (f' · <a href="{_esc(stats["url"])}">现期表原文</a>'
@@ -420,11 +424,9 @@ def _regime_line(card: Card) -> str:
     regime = (card.market_context or {}).get("market_regime") or {}
     if not regime:
         return ""
-    factor = "0.5× 仅为历史假设" if regime.get("state") == "下行" else "不折算"
     index_name = regime.get("index") or ("恒生指数" if card.market == "HK" else "沪深300")
-    caveat = f"；{_esc(regime['caveat'])}" if regime.get("caveat") else ""
     return (f"市场状态<b>{_esc(regime.get('state', '—'))}</b>（{_esc(regime.get('day', ''))}，"
-            f"{_esc(index_name)} {_esc(regime.get('close', '—'))}）：此类票仓位{factor}{caveat}")
+            f"{_esc(index_name)} {_esc(regime.get('close', '—'))}）")
 
 
 def _tags(card: Card) -> list[str]:
@@ -457,6 +459,65 @@ def _due(card: Card) -> str:
     return f"{nearest}{marker}"
 
 
+def _limit(card):
+    if not passes_gate(card):
+        return "仅供观察" if card.status not in ("降级", "淘汰") else "已停用 · 不纳入清单"
+    if ((card.market_context or {}).get("market_regime") or {}).get("state") == "下行":
+        return "大盘下行 · 仅供观察"
+    return "仅可继续研究"
+
+
+def _expiry(card):
+    try:
+        return (date.fromisoformat(card.debate["as_of"]) + timedelta(days=DEBATE_MAX_AGE_DAYS)).isoformat()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return ""
+
+
+def _snapshot(cards):
+    stamp = datetime.now(timezone(timedelta(hours=8)))
+    rows = []
+    for c in cards:
+        if c.status in ("降级", "淘汰"):
+            continue
+        state = debate_state(c)
+        until = _expiry(c) if state == "fresh" else ""
+        label = "有效至 " + until if until else ("缺失" if state == "missing" else "已过期或日期异常")
+        if state == "stale" and _expiry(c) and _expiry(c) < stamp.date().isoformat():
+            label = "已过期，截止 " + _expiry(c)
+        rows.append(f'<li data-until="{until}"><b>{_esc(c.code)} {_esc(c.name)}</b> · 对辩{label}</li>')
+    return (f'<section class="snapshot" data-day="{stamp:%Y-%m-%d}" '
+            'style="background:#fff4d8;color:#492f11;padding:12px;border-radius:10px;'
+            'line-height:1.6;font-size:14px;overflow-wrap:anywhere">'
+            f'<strong>研究快照 · 北京时间 {stamp:%Y-%m-%d %H:%M}</strong><br>'
+            '生成时间不代表数据已刷新。清单仅限生成当日复核，跨日全部仅供观察。'
+            f'对辩有效至记录日后 {DEBATE_MAX_AGE_DAYS} 天的北京时间 23:59。'
+            '<div data-pending>请按下列日期核对到期项。</div>'
+            '<details><summary>对辩有效期（含截止日）</summary><ul>' + "".join(rows)
+            + '</ul></details></section>')
+
+
+_CLOCK = """<script data-clock>
+(function(){
+  const box=document.querySelector(".snapshot");
+  if(!box) return;
+  function check(){
+    const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    const old=day!==box.dataset.day;
+    const due=Array.from(box.querySelectorAll("[data-until]"))
+      .filter(el=>el.dataset.until<day).map(el=>el.querySelector("b").textContent);
+    box.querySelector("[data-pending]").textContent=
+      (old?"已跨日，清单失效，仅供观察。":"")+day+" 按快照待核对辩 "+due.length+" 张"+
+      (due.length?" · "+due.join("、"):"");
+    document.querySelectorAll("[data-same-day]").forEach(el=>el.hidden=old);
+  }
+  check();
+  setInterval(check,30000);
+  window.addEventListener("pageshow",check);
+})();
+</script>"""
+
+
 def note_fragment(card: Card) -> str:
     """单张卡片 → 小红书笔记 HTML 片段。"""
     quarters = quarterly(card.financials, "净利润") if card.financials.metrics else []
@@ -471,6 +532,9 @@ def note_fragment(card: Card) -> str:
 
     parts: list[str] = []
     reasons = review_reasons(card)
+    parts.append(_snapshot([card]))
+    parts.append('<p class="fact">生成时最终限制 · ' + _limit(card)
+                 + '。模型原文、证据等级和结构检查均不代表交易许可。</p>')
     if reasons:
         parts.append('<section class="warn-box"><h3>仅供观察</h3>' + _esc(" · ".join(reasons)) + '</section>')
     if ((card.market_context or {}).get("market_regime") or {}).get("state") == "下行":
@@ -587,6 +651,8 @@ def note_fragment(card: Card) -> str:
     governance = scans.get("governance") or []
     business = scans.get("business") or {}
     holders = scans.get("holders") or []
+    if any(g.get("category") == "担保" for g in governance):
+        parts.append('<section class="warn-box">担保区间统计不等于在保余额。历史判断及模型引用的比例须核对公告分母，不据此认定失效。</section>')
     if risks or governance or business or holders:
         lines = []
         for item in risks[:5]:
@@ -595,7 +661,7 @@ def note_fragment(card: Card) -> str:
         for item in [g for g in governance if g.get("severity") == "高"][:3] + \
                     [g for g in governance if g.get("severity") != "高"][:2]:
             lines.append(f'<li><span class="m">{"⚠️" if item.get("severity") == "高" else "·"}</span>'
-                         f'<span>{_esc(item.get("category", ""))}：{_esc(item.get("detail", ""))}</span></li>')
+                         f'<span>{_esc(item.get("category", ""))}：{_esc(governance_detail(item))}</span></li>')
         if business.get("diff"):
             diff = business["diff"]
             changed = {k: v for k, v in (diff.get("theme_delta") or {}).items() if v}
@@ -649,7 +715,7 @@ def note_fragment(card: Card) -> str:
 
     if card.invalidation:
         items = "".join(f"<li>{_esc(item)}</li>" for item in card.invalidation)
-        parts.append(f'<section><h3>失效条件 · 逐条复核</h3><ol>{items}</ol></section>')
+        parts.append(f'<section><h3>历史失效条件 · 逐条复核</h3><ol>{items}</ol></section>')
     if card.evidence:
         lines = []
         for e in card.evidence:
@@ -714,6 +780,8 @@ def _xhs_feed(summaries: list[dict]) -> str:
         resonance = item["resonance"]
         quarters = item["quarters"]
         rows = [
+            ("生成时限制", _limit(card)),
+            ("待核原因", "；".join(review_reasons(card)) or "以原始证据复核为准"),
             ("共振", f"{resonance.get('verdict', '—')}" + (f"·{resonance.get('industry', '')}"
                                                              if resonance.get("industry") else "")),
             ("单季利润", (f"{item['momentum']}（{quarters[0][0]} {quarters[0][1] / 1e8:.2f} 亿 → "
@@ -767,13 +835,12 @@ def _action_block(card: Card) -> str:
         watch.append(f"相对强度转向（当前 {strength['rs']:+.1f}pct vs 大盘）")
     act = []
     blocks = len(blocking(validate(card)))
-    act.append(f"质量门{'通过' if not blocks else f'还有 {blocks} 项阻塞'}")
+    act.append(f"生成时最终限制 · {_limit(card)}，结构阻塞 {blocks} 项")
     if regime.get("state"):
-        factor = "0.5× 未验证" if regime.get("state") == "下行" else "仅观察"
-        act.append(f"市场状态 {regime.get('state')}（仓位按 {factor}）")
+        act.append(f"市场状态 {regime.get('state')}")
     if liquidity.get("verified") and liquidity.get("level"):
         act.append(f"流动性 {liquidity['level']}")
-    quit_lines = list(card.invalidation[:3])
+    quit_lines = [line for line in card.invalidation if "担保" not in line][:3]
     stop = (card.market_context or {}).get("stop_reference")
     if stop:
         quit_lines.append(f"单日收盘跌破 {stop}（2ATR 异动线：它每天跟着收盘价重算、"
@@ -785,13 +852,13 @@ def _action_block(card: Card) -> str:
         rows += ('<div class="kv"><span class="k">何时看</span><span>'
                  + _esc("；".join(watch)) + "</span></div>")
     if act:
-        rows += ('<div class="kv"><span class="k">何时动</span><span>'
+        rows += ('<div class="kv"><span class="k">研究限制</span><span>'
                  + _esc("；".join(act)) + "</span></div>")
     if quit_lines:
-        rows += ('<div class="kv"><span class="k">何时撤</span><span>'
+        rows += ('<div class="kv"><span class="k">历史假设待核</span><span>'
                  + _esc("；".join(quit_lines)) + "</span></div>")
-    return (f'<section><h3>🎯 行动条件（触发器，不是买卖点）</h3>{rows}'
-            '<p class="derived">条件出现是行动信号，点位由你与券商确定；本区不预测涨跌</p></section>')
+    return (f'<section><h3>复核条件与最终限制</h3>{rows}'
+            '<p class="derived">条件触发仅提醒核对证据，不产生交易信号</p></section>')
 
 
 def _trading_inputs_block(card: Card) -> str:
@@ -902,7 +969,7 @@ def _review_panel(cards):
     parts.append('</div><div class="desk-promo"><h4>风险复查 · 仅供观察</h4>')
     pending = cards_needing_debate(cards)
     missing = sum(debate_state(c) == "missing" for c in pending)
-    parts.append(f"<p>活跃卡待对辩 {len(pending)} 张 · 过期 {len(pending)-missing} · 缺失 {missing}</p>")
+    parts.append(f"<p>快照生成时 · 活跃卡待对辩 {len(pending)} 张 · 过期 {len(pending)-missing} · 缺失 {missing}</p>")
     queue = []
     for c in cards:
         reasons = review_reasons(c)
@@ -963,8 +1030,8 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
             + (f'<span class="mono"> · {" ｜ ".join(quote)}</span>' if quote else "")
             + f'</div>'
             f'<div class="sl-why">{_esc(entry.plain)}</div></div>')
-    title = "观察名单 · 大盘下行，本轮不出推荐" if all_down else "过了质量门的卡片（按代码顺序）"
-    shortlist_html = ('<div class="desk-shortlist watch"><h4>' + title + '</h4>'
+    title = "观察名单 · 大盘下行，本轮不出推荐" if all_down else "生成时可续研的卡片（按代码顺序）"
+    shortlist_html = ('<div data-same-day class="desk-shortlist watch"><h4>' + title + '</h4>'
                       + ("".join(sl_rows) or "目前没有通过全部检查的卡片。")
                       + '<p class="muted">目前没有任何排序因子通过历史检验。' + stance_note
                       + '自动调权已暂停。</p></div>')
@@ -1023,7 +1090,7 @@ def _card_link(card: Card, text: str) -> str:
 def _desk_table(summaries: list[dict]) -> str:
     """研究台全卡表：桌面一张表；<760px 每行转卡片（td 的 data-label 提供列名）。"""
     head = ("标的", "状态", "共振", "单季净利润", "经营现金流", "盯的价格",
-            "相对强度", "红旗", "覆盖", "最近到期", "阻塞")
+            "相对强度", "红旗", "覆盖", "最近到期", "结构阻塞")
     body = []
     for item in summaries:
         card: Card = item["card"]
@@ -1046,7 +1113,7 @@ def _desk_table(summaries: list[dict]) -> str:
             f'<td data-label="{head[0]}"><b>{_card_link(card, card.name)}</b><br>'
             f'<span class="muted mono">{_esc(card.market)} {_esc(card.code)} · '
             f'{_esc(card.derived_level())}</span></td>',
-            f'<td data-label="{head[1]}">{_status_badge(card.status)}</td>',
+            f'<td data-label="{head[1]}">{_status_badge(card.status)}<br>生成时 · {_limit(card)}</td>',
             f'<td data-label="{head[2]}">{_esc(resonance.get("verdict", "—"))}'
             + (f'<br><span class="muted">{_esc(resonance["industry"])}</span>'
                if resonance.get("industry") else "") + "</td>",
@@ -1086,6 +1153,9 @@ _JS = """
   if (exportBtn) exportBtn.addEventListener("click", function () {
     var view = root.querySelector(".view-xhs");
     var style = root.querySelector("style") ? root.querySelector("style").outerHTML : "";
+    var snapshot = root.querySelector(".snapshot").cloneNode(true);
+    snapshot.querySelector("[data-pending]").textContent="请按下列日期核对到期项。";
+    var clock = document.querySelector("script[data-clock]");
     var doc = "<!doctype html>\\n<html lang=\\"zh-CN\\">\\n<head>\\n<meta charset=\\"utf-8\\">"
       + '<meta name="viewport" content="width=device-width, initial-scale=1">'
       // 这段脚本会原样进到线上页面里，不能拼出字面的标题标签（否则页面源码里
@@ -1094,7 +1164,9 @@ _JS = """
       + "<t" + "itle>小红书笔记导出</t" + "itle>"
       + "<style>body{margin:0;padding:16px 10px;background:#f5f5f7;}</style>\\n</head>\\n<body>\\n"
       + "<div id=\\"xhs-root\\" data-view=\\"xhs\\">" + style
+      + snapshot.outerHTML
       + '<div class="view-xhs" style="display:block">' + view.innerHTML + "</div></div>"
+      + (clock ? clock.outerHTML : "")
       + "\\n</body>\\n</html>";
     try {
       var blob = new Blob([doc], { type: "text/html" });
@@ -1135,6 +1207,7 @@ def notebook_fragment(cards: list[Card]) -> str:
     summaries = [_card_summary(card) for card in ranked]
 
     return (f'<div id="xhs-root" data-view="desk"><style>{_CSS}</style>'
+            f'{_snapshot(ranked)}'
             f'<div class="nb-head"><div class="title">小资金研究台</div>'
             f'<div class="sub">在册 {len(ranked)} 张 · 活跃 {len(active)} 张 · '
             f'{_esc(regime_state)}</div></div>'
@@ -1158,6 +1231,8 @@ def save_document(fragment: str, path: Path, title: str, dark: bool = False) -> 
     path.parent.mkdir(parents=True, exist_ok=True)
     if not fragment.lstrip().startswith("<div id=\"xhs-root\""):
         fragment = f'<div id="xhs-root"><style>{_CSS}</style>{fragment}</div>'
+    if 'class="snapshot"' in fragment:
+        fragment += _CLOCK
     background = "#0d0a0b" if dark else "#f5f5f7"
     theme_color = "#150f11" if dark else "#f5f5f7"
     document = (

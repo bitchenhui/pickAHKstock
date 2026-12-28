@@ -69,7 +69,7 @@ class RenderTests(unittest.TestCase):
     def test_note_fragment_renders_card_faces(self):
         fragment = note_fragment(card_with_metrics())
         for marker in ("测试股", "600001", "行业共振", "电池", "-11.13 亿",
-                       "137.99%", "监管问询", "0.99 亿", "下行", "0.5×",
+                       "137.99%", "监管问询", "0.99 亿", "下行", "本页不计算账户仓位",
                        "非投资建议"):
             self.assertIn(marker, fragment)
         # 单季拆解是推算值，必须带核对提示
@@ -146,7 +146,7 @@ class RenderTests(unittest.TestCase):
         card = self._full_card()
         card.market_context = {"market_regime": {"state": "上行", "day": "2026-11-24"}}
         fragment = notebook_fragment([fresh(card)])
-        self.assertIn("过了质量门的卡片（按代码顺序）", fragment)
+        self.assertIn("生成时可续研的卡片（按代码顺序）", fragment)
         self.assertIn("没有任何排序因子通过历史检验", fragment)
         self.assertIn("自动调权已暂停", fragment)
         self.assertNotIn("今日推荐", fragment)

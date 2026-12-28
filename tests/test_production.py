@@ -479,7 +479,7 @@ class HealthTests(unittest.TestCase):
             card.save()
             self.assertEqual(cli.cmd_health(self.args()), 0)
 
-    def test_debate_is_not_required_without_a_model_key(self):
+    def test_debate_checked_offline_without_a_model_key(self):
         import research.shortlist as shortlist
 
         self.write(debate={})
@@ -487,7 +487,7 @@ class HealthTests(unittest.TestCase):
         with unittest.mock.patch.dict("os.environ", env, clear=True), \
              unittest.mock.patch.object(shortlist, "passes_gate", return_value=True), \
              unittest.mock.patch("sys.stdout"):
-            self.assertEqual(cli.cmd_health(self.args()), 0)
+            self.assertEqual(cli.cmd_health(self.args()), 1)
 
 
 class DebateTests(unittest.TestCase):

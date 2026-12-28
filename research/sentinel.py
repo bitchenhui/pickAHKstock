@@ -252,7 +252,7 @@ def check_cards(cards: list[Card]) -> tuple[list[Alert], int]:
             except Exception:
                 continue
             position = stats.get("position_250d")
-            if position is None:
+            if position is None or stats.get("chg_250d_short") is not False:
                 continue
             if position <= POSITION_EXTREME or position >= 1 - POSITION_EXTREME:
                 edge = "一年最低附近" if position <= POSITION_EXTREME else "一年最高附近"

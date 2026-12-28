@@ -179,7 +179,9 @@ def _card_facts(card: Card) -> str:
     if strength.get("rs") is not None:
         lines.append(f"相对强度（60 日 vs 指数）：{strength['rs']:+.1f} pct")
     liquidity = execution.get("liquidity") or {}
-    if liquidity.get("level"):
+    if liquidity and not liquidity.get("verified"):
+        lines.append("流动性：成交额口径未核，不可推算日均或仓位")
+    elif liquidity.get("level"):
         lines.append(f"流动性：{liquidity['level']}（{liquidity.get('note', '')}）")
     for item in ((card.commodities or {}).get("items") or {}).values():
         if not recent(item.get("day")):
@@ -222,8 +224,9 @@ def _card_facts(card: Card) -> str:
                                 for r in risks[:6]))
     governance = [g for g in ((card.scans or {}).get("governance") or [])
                   if g.get("severity") == "高"]
+    from .governance import governance_detail
     for item in governance:
-        lines.append(f"高危治理：{item.get('category', '')}：{item.get('detail', '')}")
+        lines.append(f"高危治理：{item.get('category', '')}：{governance_detail(item)}")
     return "\n".join(lines)
 
 

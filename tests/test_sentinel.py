@@ -119,13 +119,19 @@ class CheckTests(unittest.TestCase):
         # 盯价极值按商品算指纹：两只票盯同一个商品，不该各推一遍
         alerts, _ = self._run([card("600001", commodity=True), card("600002", commodity=True)],
                               prices={"600001": 10.5, "600002": 10.5},
-                              commodity_stats={"latest": 68000.0, "position_250d": 0.08})
+                              commodity_stats={"latest": 68000.0, "position_250d": 0.08, "chg_250d_short": False})
         self.assertEqual([a.kind for a in alerts], ["盯价极值"])
         self.assertEqual(alerts[0].name, "股600001、股600002")
 
+    def test_short_or_unknown_window_cannot_trigger_annual_alert(self):
+        for flag in (True, None):
+            alerts, _ = self._run([card(commodity=True)], commodity_stats={
+                "latest": 68000.0, "position_250d": 0.08, "chg_250d_short": flag})
+            self.assertNotIn("盯价极值", [a.kind for a in alerts])
+
     def test_commodity_extreme_triggers(self):
         alerts, _ = self._run([card(commodity=True)],
-                              commodity_stats={"latest": 68000.0, "position_250d": 0.08})
+                              commodity_stats={"latest": 68000.0, "position_250d": 0.08, "chg_250d_short": False})
         self.assertEqual([a.kind for a in alerts], ["盯价极值"])
         self.assertIn("一年最低附近", alerts[0].detail)
 
@@ -133,7 +139,7 @@ class CheckTests(unittest.TestCase):
         # 回归：曾经有一版把催化剂/盯价/强度三项缩进到了「最后一张卡」的分支里，
         # 结果只有列表里的最后一张被检查
         cards = [card(code, commodity=True) for code in ("600001", "600002", "600003")]
-        alerts, _ = self._run(cards, commodity_stats={"latest": 68000.0, "position_250d": 0.08},
+        alerts, _ = self._run(cards, commodity_stats={"latest": 68000.0, "position_250d": 0.08, "chg_250d_short": False},
                               strength={"rs": -6.0})
         self.assertEqual(sorted((a.code, a.kind) for a in alerts if a.kind == "强度转向"),
                          sorted((code, "强度转向") for code in ("600001", "600002", "600003")))

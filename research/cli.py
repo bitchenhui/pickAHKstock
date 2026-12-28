@@ -1088,11 +1088,11 @@ def cmd_health(args: argparse.Namespace) -> int:
         print("还没有卡片。")
         return 0
     # 生产运行缺密钥也必须告警，离线检查不要求配置模型。
-    check_debate = configured() or os.environ.get("GITHUB_ACTIONS") == "true"
+    # 所有环境都校验已存对辩，离线不调用模型。
     today = date.today()
     cutoff = today - timedelta(days=args.stale_days)
     problems: list[str] = []
-    if check_debate and not configured():
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not configured():
         problems.append("生产对辩未配置模型密钥")
     print(f"{'卡片':<16}{'行情日':<12}{'状态':<6}{'RSI':>5}{'量能':>6}{'估值':>6}{'增减持':>7}"
           f"{'扫描日':<12}{'对辩':<8}{'清单'}")
@@ -1137,7 +1137,7 @@ def cmd_health(args: argparse.Namespace) -> int:
             problems.append(f"{card.market} {card.code} {card.name}：{reason}")
         in_list = passes_gate(card)
         debate_cell = "—"
-        if check_debate and card.status not in ("降级", "淘汰"):
+        if card.status not in ("降级", "淘汰"):
             state = debate_state(card)
             stamp = debate_stamp(card.debate)
             debate_cell = {"missing": "无", "stale": f"旧{stamp or '?'}"}.get(state, stamp)
