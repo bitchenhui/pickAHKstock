@@ -16,8 +16,8 @@ on:
     - cron: "0 0 * * 1-5"
   workflow_dispatch:
     inputs:
-      retry_09696:
-        description: 仅补刷 12 月 27 日失败的 HK 09696 对辩，须同时勾选 render_only
+      retry_002044:
+        description: 仅补刷 12 月 28 日失败的 A 002044 对辩，须同时勾选 render_only
         type: boolean
         default: false
       render_only:
@@ -54,7 +54,7 @@ jobs:
 
       - name: 核对发布分支
         run: |
-          if [ "${{ inputs.retry_09696 }}" = true ]; then
+          if [ "${{ inputs.retry_002044 }}" = true ]; then
             test "${{ inputs.render_only }}" = true
             test "$GITHUB_RUN_ATTEMPT" = 1
           fi
@@ -103,8 +103,11 @@ jobs:
             # 海外 IP 访问国内接口慢。港股第一次要按天补齐 120 天的公告缓存
             # （之后每天只多抓当天），给的时间长一些。
             limit=360; [ "$market" = "HK" ] && limit=1200
-            timeout "$limit" python -m research.cli deep-dive "$market" "$code" || \
-              echo "!! $market $code 有数据面没取到，见上面的 ✗ 行；这些面仍是上一次的数据"
+            timeout -k 10 "$limit" python -u -m research.cli deep-dive "$market" "$code" || {
+              rc=$?
+              echo "!! $market $code 刷新失败 exit=$rc"
+              python -c 'from research.deepdive import mark_interrupted; import sys; mark_interrupted(*sys.argv[1:])' "$market" "$code" "$rc"
+            }
           done
 
       - name: AI 补判断
@@ -127,9 +130,15 @@ jobs:
         run: |
           timeout 600 python -m research.cli evolve || echo "!! evolve 超时或失败"
 
-      - name: 仅补刷天齐锂业上次空答
-        if: inputs.retry_09696 == true && inputs.render_only == true
-        run: timeout 360 python -c 'from research.cli import retry_09696; retry_09696()'
+      - name: 仅补刷美年健康上次超时
+        if: inputs.retry_002044 == true && inputs.render_only == true
+        run: timeout 390 python -c 'from research.cli import retry_002044; retry_002044()'
+
+      - name: 隔离实测公开数据源（只读，不回写卡片）
+        if: inputs.retry_002044 == true && inputs.render_only == true
+        run: |
+          unset LLM_API_KEY LLM_BASE_URL LLM_MODEL LLM_PROTOCOL PICKAHK_STAKE_CNY
+          HOME="$(mktemp -d)" timeout 250 python -u -m research.source_probe || echo "::warning::公开数据源探测未全部成功，查看分项"
 
       - name: 生成单卡笔记与汇总页
         run: |
@@ -205,7 +214,7 @@ jobs:
             echo "!! 卡片的提交没能推回 origin/master（见「提交刷新后的卡片」那一步的 !! 行）"
             exit 1
           fi
-          if [ "${{ inputs.render_only }}" != "true" ] || [ "${{ inputs.retry_09696 }}" = true ]; then
+          if [ "${{ inputs.render_only }}" != "true" ] || [ "${{ inputs.retry_002044 }}" = true ]; then
             test ! -f /tmp/intake_failed
             python -m research.cli health
           fi

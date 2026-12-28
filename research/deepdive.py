@@ -131,6 +131,8 @@ def fill_context(card: Card):
     capital_data["fcf_label"] = amount_label(capital.fcf_at())
     capital_data["construction_label"] = (capital.construction[0] if capital.construction else "—")
     capital_data["fixed_assets_label"] = (capital.fixed_assets[0] if capital.fixed_assets else "—")
+    if card.market == "A" and (capital.capex_at() is None or capital.operating_cf_at() is None):
+        raise RuntimeError("资本轨迹缺少当期经营现金或资本开支")
     if capital.periods:
         capital_data["as_of"] = date.today().isoformat()
     elif card.market == "A":
@@ -204,6 +206,31 @@ class DiveResult:
         return [s for s in self.steps if s.status == "fail"]
 
 
+def bounded_face(seconds, func, *args, **kwargs):
+    """Linux runner 主进程内给每面设置总时限，包括库内部重试。"""
+    import signal
+    import threading
+    if (not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread()
+            or signal.getitimer(signal.ITIMER_REAL)[0]):
+        return func(*args, **kwargs)
+
+    class FaceDeadline(BaseException):
+        pass
+
+    def expire(*_):
+        raise FaceDeadline()
+
+    old = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return func(*args, **kwargs)
+    except FaceDeadline:
+        raise TimeoutError(f"数据面超出 {seconds} 秒") from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
 def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
               days: int = 240) -> DiveResult:
     """一张卡片跑完所有数据面。返回步骤报告；成功的面都已落盘（含部分成功）。"""
@@ -215,11 +242,16 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
         card.save()
 
     def run(face: str, func, *args, **kwargs):
+        card.market_context["refresh_pending"] = f"{date.today()} {face}"
+        card.save()
         started = time.monotonic()
         try:
-            value = func(*args, **kwargs)
+            limit = {"行业共振": 155, "盯的价格": 60, "分析师预期": 45,
+                     "资本轨迹与同业": 65}.get(face, 55)
+            value = bounded_face(limit if market == "A" else 300, func, *args, **kwargs)
         except Exception as exc:      # 每面独立成败，一个接口不拖垮其余
             card.market_context.setdefault("refresh_failures", {})[face] = date.today().isoformat()
+            card.save()
             result.steps.append(Step(face, "fail", f"{type(exc).__name__}: {exc}"))
             return None
         card.market_context.get("refresh_failures", {}).pop(face, None)
@@ -245,7 +277,14 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
 
     if with_scan:
         # 扫描结果留痕进卡片；股东增减持来自这次扫描，所以扫描之后重算一次
-        scans, scan_steps = collect_scans(card, days=days)
+        card.market_context["refresh_pending"] = f"{date.today()} 公告扫描"
+        card.save()
+        try:
+            scans, scan_steps = bounded_face(75 if market == "A" else 360, collect_scans, card, days=days)
+        except Exception as exc:
+            scans, scan_steps = card.scans, [Step("公告扫描", "fail", type(exc).__name__)]
+        else:
+            card.market_context.get("refresh_failures", {}).pop("公告扫描", None)
         card.scans = scans
         result.steps.extend(scan_steps)
         for step in scan_steps:
@@ -265,6 +304,7 @@ def deep_dive(market: str, code: str, period: str = "", with_scan: bool = True,
     else:
         result.steps.append(Step(
             "盯的价格", "skip", f"{card.code} 不在价格映射表（WATCHLIST），该盯什么价需要人定"))
+    card.market_context.pop("refresh_pending", None)
     persist()
     return result
 
@@ -388,3 +428,14 @@ def scan_outputs(card: Card, days: int = 240) -> list[tuple[str, list[str]]]:
             lines = ["  没有取到经营回顾"]
         out.append((f"经营回顾对比（港股）{stamp('business')}", lines))
     return out
+
+
+def mark_interrupted(market, code, exit_code):
+    """由外层进程在子命令异常退出后补记，正常分面失败原样保留。"""
+    card = Card.load(market, code)
+    ctx = card.market_context
+    if str(exit_code) == "1" and ctx.get("refresh_failures") and not ctx.get("refresh_pending"):
+        return
+    phase = ctx.get("refresh_pending") or f"{date.today()} 未知阶段"
+    ctx["refresh_pending"] = f"{phase}（退出码 {int(exit_code)}）"
+    card.save()

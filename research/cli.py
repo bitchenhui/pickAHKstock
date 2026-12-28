@@ -886,27 +886,32 @@ def _debate_one(card: Card, *, compact=False) -> tuple:
     return True, card.debate.get("verdict", "")
 
 
-def retry_09696():
+def retry_002044():
     """只恢复已核实的这次失败。生产工作流禁止重跑旧 SHA。"""
+    import time
     from . import llm
     from .freshness import recent, source_problems
 
-    card = Card.load("HK", "09696")
+    card = Card.load("A", "002044")
     ctx = card.market_context
-    if ((card.market, card.code) != ("HK", "09696")
-            or ctx.get("debate_failed_at") != "2026-12-27T22:43:31"
-            or card.debate.get("as_of") != "2026-12-22"
+    if ((card.market, card.code) != ("A", "002044")
+            or ctx.get("debate_failed_at") != "2026-12-28T13:58:20"
+            or card.debate.get("as_of") != "2026-12-24"
             or llm.debate_state(card) != "stale"
             or not recent(ctx.get("as_of")) or source_problems(card)
             or not llm.configured()):
         raise SystemExit("拒绝补刷，失败记录、行情时点或模型配置已变化")
-    ok, message = _debate_one(card, compact=True)
+    token = llm.deadline.set(time.monotonic() + 360)
+    try:
+        ok, message = _debate_one(card, compact=True)
+    finally:
+        llm.deadline.reset(token)
     if not ok:
         for cause in ("多方论证为空", "空方论证为空", "合成结论是空的", "Timeout", "HTTPError"):
             if cause in message:
-                raise SystemExit(f"HK 09696 {cause}，保留旧判断")
-        raise SystemExit("HK 09696 补刷失败，保留旧判断")
-    print("HK 09696 已补刷", card.debate["as_of"])
+                raise SystemExit(f"A 002044 {cause}，保留旧判断")
+        raise SystemExit("A 002044 补刷失败，保留旧判断")
+    print("A 002044 已补刷", card.debate["as_of"])
 
 
 def cmd_debate(args: argparse.Namespace) -> int:
@@ -941,7 +946,7 @@ def cmd_debate(args: argparse.Namespace) -> int:
         if end - now < 30:
             print(f"!! 预算不足，待补 {card.market} {card.code}")
             return False
-        token = deadline.set(min(end, now + 240))
+        token = deadline.set(min(end, now + 360))
         try:
             print(f"== {card.name}（{card.market} {card.code}）", flush=True)
             ok, line = _debate_one(card)

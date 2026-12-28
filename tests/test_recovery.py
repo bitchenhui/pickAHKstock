@@ -6,8 +6,8 @@ from research import cli, llm, shortlist
 
 class RecoveryTests(unittest.TestCase):
     def test_limit_to_failed_record(self):
-        card = Mock(market="HK", code="09696", debate={"as_of": "2026-12-22"},
-                    market_context={"debate_failed_at": "2026-12-27T22:43:31"})
+        card = Mock(market="A", code="002044", debate={"as_of": "2026-12-24"},
+                    market_context={"debate_failed_at": "2026-12-28T13:58:20"})
         with patch.object(cli.Card, "load", return_value=card) as load, \
                 patch.object(llm, "configured", return_value=True), \
                 patch.object(llm, "debate_state", return_value="stale"), \
@@ -15,15 +15,15 @@ class RecoveryTests(unittest.TestCase):
                 patch("research.freshness.source_problems", return_value=[]) as problems, \
                 patch.object(cli, "_debate_one", return_value=(True, "")) as run, \
                 patch("sys.stdout"):
-            cli.retry_09696()
-            load.assert_called_once_with("HK", "09696")
+            cli.retry_002044()
+            load.assert_called_once_with("A", "002044")
             problems.return_value = ["商品过期"]
             with self.assertRaises(SystemExit):
-                cli.retry_09696()
+                cli.retry_002044()
             problems.return_value = []
             card.market_context.clear()
             with self.assertRaises(SystemExit):
-                cli.retry_09696()
+                cli.retry_002044()
             run.assert_called_once_with(card, compact=True)
 
     def test_compact_retry_keeps_quotes_without_legacy_values(self):

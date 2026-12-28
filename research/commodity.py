@@ -79,7 +79,8 @@ def _bounded_daily(start, end, symbol):
                                and r["price"] > 0 and start <= r["day"].replace("-", "") <= end
                                for r in rows):
             raise RuntimeError(f"{symbol} 现货价缺失或异常")
-        if (date.today() - date.fromisoformat(rows[-1]["day"])).days > 3:
+        latest = date.fromisoformat(rows[-1]["day"])
+        if latest > date.today() or (date.today() - latest).days > 3:
             raise RuntimeError(f"{symbol} 现货价过期")
     except Exception:
         marker.touch()
@@ -113,7 +114,12 @@ def series(symbol: str, lookback_days: int = 400) -> list[dict]:
             raise RuntimeError(f"{symbol} 缓存日期异常")
         if (len(cached) >= 31 and (last - date.fromisoformat(cached[-31]["day"])).days <= 49):
             start = max(start, last + timedelta(days=1))
+    # 盘中今日原表尚未发布时，也复核上一交易日，不能因增量区间为空判整个品种失败。
+    if cached:
+        start = min(start, last)
     fresh = _bounded_daily(start.strftime("%Y%m%d"), date.today().strftime("%Y%m%d"), symbol)
+    if cached and fresh[-1]["day"] < cached[-1]["day"]:
+        raise RuntimeError(f"{symbol} 新抓取只返回更早的记录")
     merged = {row["day"]: row for row in cached}
     for row in fresh:
         merged[row["day"]] = row
@@ -181,6 +187,7 @@ def fill_commodities(card) -> dict:
                 out["items"][item["symbol"]] = previous
             continue
         stats = changes(rows)
+        stats["quote_status"] = "当日" if stats["day"] == _date.today().isoformat() else "最近可用，非当日报价"
         stats["name"] = item["name"]
         stats["url"] = "https://www.100ppi.com/sf/day-" + stats["day"] + ".html"
         stats["unit"] = "元/吨"

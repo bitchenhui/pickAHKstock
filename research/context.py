@@ -117,10 +117,22 @@ def _parse_amount(text: str) -> float | None:
 
 
 def _f10_statement(code: str, kind: str) -> dict:
+    for attempt in range(2):
+        try:
+            data = _read_statement(code, kind)
+            if not data.get("title") or not data.get("report"):
+                raise ContextError(f"F10 {kind} 缺表")
+            return data
+        except ContextError:
+            if attempt:
+                raise
+
+
+def _read_statement(code: str, kind: str) -> dict:
     """同花顺 F10 报表：cash=现金流量表，debt=资产负债表。"""
     url = f"https://basic.10jqka.com.cn/api/stock/finance/{code}_{kind}.json"
     try:
-        response = requests.get(url, headers=HEADERS, timeout=30)
+        response = requests.get(url, headers=HEADERS, timeout=12)
         response.raise_for_status()
         payload = response.json()
     except (requests.RequestException, ValueError) as exc:
@@ -143,7 +155,7 @@ def fetch_capital(code: str, periods: int = 6) -> CapitalTrack:
     if cached_today(cache_file):
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
-            if data:
+            if data.get("periods") and data.get("capex") and data.get("operating_cf"):
                 return CapitalTrack(**{k: data[k] for k in
                                       ("code", "periods", "capex", "operating_cf",
                                        "construction", "fixed_assets", "source", "notes")})
@@ -175,6 +187,11 @@ def fetch_capital(code: str, periods: int = 6) -> CapitalTrack:
     track.operating_cf = extract(cash, OPERATING_KEYS)[:periods]
     track.construction = extract(debt, CONSTRUCTION_KEYS)[:periods]
     track.fixed_assets = extract(debt, FIXED_ASSET_KEYS)[:periods]
+    if (not track.periods or track.operating_cf_at() is None or track.capex_at() is None
+            or (debt["report"][0][:periods] != track.periods)):
+        track.periods = []
+        track.notes.append("报表期间或现金流字段不完整")
+        return track
     cache_file.write_text(json.dumps(track.to_dict(), ensure_ascii=False), encoding="utf-8")
     return track
 

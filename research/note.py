@@ -407,7 +407,7 @@ def _commodity_rows(card: Card) -> str:
         rows.append(
             f'<div class="kv"><span class="k">{_esc(stats.get("name", ""))}</span>'
             f'<span><b>{_esc(stats.get("latest", "—"))}</b>'
-            f'（{_esc(stats.get("day", ""))}）｜30日 {_esc(_pct(stats.get("chg_30d"), stats.get("chg_30d_short")))}'
+            f'（{_esc(stats.get("day", ""))}{"，非当日报价" if stats.get("day") != date.today().isoformat() else ""}）｜30日 {_esc(_pct(stats.get("chg_30d"), stats.get("chg_30d_short")))}'
             + (f'｜250 日 {_esc(_pct(stats["chg_250d"]))} ｜250 日区间位置 {position_text}'
                if full else '｜不足 250 日，不显示长期涨跌及区间位置')
             + (f'｜<span aria-hidden="true">{trend}</span>' if trend else "")
@@ -621,7 +621,7 @@ def note_fragment(card: Card) -> str:
             audit = resonance.get("coverage") or {}
             if audit:
                 caveat += (f"。申万已发布 {audit['indices']} 个指数、{audit['stocks']} 只成分股"
-                           f"（取自 {audit['fetched']}，核对指数 {audit['anchor']} 日线 {audit['quote_day']}）"
+                           f"（取自 {audit['fetched']}，核对指数 {audit['anchor']} 日线 {audit['quote_day']} · {_esc(audit.get("basis", "最新价"))}）"
                            f"。报告期 {resonance.get('report_period')}，可比预告匹配 "
                            f"{audit['mapped']}/{audit['pool']}，按当前成分统计")
         if not resonance.get("exclude_self"):

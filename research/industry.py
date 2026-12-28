@@ -62,7 +62,7 @@ class IndustryMap(dict):
                 or sum(counts.values()) != len(self)):
             raise IndustryError("申万映射日期或覆盖异常")
         self.audit = dict(fetched=payload["fetched"], quote_day=payload["quote_day"],
-                          anchor=payload["anchor"], url=payload["url"],
+                          anchor=payload["anchor"], url=payload["url"], basis=payload.get("basis", "最新价"),
                           indices=len(counts), stocks=len(self))
 
 
@@ -73,7 +73,13 @@ def _sw_lists(level):
     result = subprocess.run([sys.executable, "-m", "research.public_tables", level],
                             capture_output=True, text=True, timeout=135)
     if result.returncode:
-        raise IndustryError("申万目录、日线或成分未核准，保留原结果")
+        stage = "目录或网络"
+        for token, label in (("申万日线", "日线"), ("昨收", "昨收"), ("component", "成分"),
+                             ("sw_members", "成分覆盖"), ("TimeoutError", "页面超时"),
+                             ("ERR_CERT", "证书"), ("Executable doesn", "浏览器缺失")):
+            if token in result.stderr:
+                stage = label
+        raise IndustryError(f"申万校验失败（{stage}），保留原结果")
     return json.loads(result.stdout)
 
 

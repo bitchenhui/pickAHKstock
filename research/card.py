@@ -253,8 +253,10 @@ class Card:
 
     def save(self) -> Path:
         CARD_DIR.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2),
-                             encoding="utf-8")
+        import tempfile
+        with tempfile.NamedTemporaryFile(mode="w", dir=CARD_DIR, encoding="utf-8", delete=False) as tmp:
+            json.dump(self.to_dict(), tmp, ensure_ascii=False, indent=2)
+        Path(tmp.name).replace(self.path)
         _snapshot_if_status_changed(self)
         return self.path
 

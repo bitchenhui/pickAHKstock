@@ -164,7 +164,7 @@ def _card_facts(card: Card) -> str:
         lines.append("单季净利润：" + "、".join(f"{q} {v / 1e8:.2f} 亿" for q, v in quarters))
     capital = card.capital or {}
     if capital:
-        lines.append(f"资本轨迹：经营现金流 {capital.get('operating_cf_label', '—')}、"
+        lines.append(f"资本轨迹：截至 {(capital.get('periods') or ['未核'])[0]} 年初累计，经营现金流 {capital.get('operating_cf_label', '—')}、"
                      f"自由现金流 {capital.get('fcf_label', '—')}、"
                      f"资本开支 {capital.get('capex_label', '—')}")
     resonance = card.industry_context or {}
@@ -177,7 +177,7 @@ def _card_facts(card: Card) -> str:
     execution = card.execution or {}
     strength = execution.get("strength") or {}
     if strength.get("rs") is not None:
-        lines.append(f"相对强度（60 日 vs 指数）：{strength['rs']:+.1f} pct")
+        lines.append(f"相对强度（60 日 vs 指数，截至 {strength.get('as_of', '未核')}）：{strength['rs']:+.1f} pct")
     liquidity = execution.get("liquidity") or {}
     if liquidity and not liquidity.get("verified"):
         lines.append("流动性：成交额口径未核，不可推算日均或仓位")
@@ -334,8 +334,9 @@ def _call(system: str, user: str) -> str:
 def _compact_facts(facts: str) -> str:
     """空答恢复时仅保留更新字段和明确标注的待核假设。"""
     keep = ("标的：", "盈利路径：", "行业共振判定：", "相对强度", "盯的价格：",
-            "行情时点", "市场状态：", "失效条件：", "风险公告", "单季净利润：")
-    lines = [line for line in facts.splitlines() if line.startswith(keep)]
+            "行情时点", "市场状态：", "失效条件：", "风险公告", "单季净利润：", "资本轨迹：")
+    lines = [line.split("（上年同期")[0] for line in facts.splitlines() if line.startswith(keep)]
+    lines.append("每项须按自己的日期引用，勿将累计现金视作单季，勿用历史摘录作已核实依据。")
     for line in facts.splitlines():
         if line.startswith(("研究主线：", "收入/毛利变化是否可持续：")):
             lines.append("历史研究摘录（未经复核，不可作为已证事实）" + line)

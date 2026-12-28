@@ -34,6 +34,8 @@ def source_problems(card):
     from .commodity import WATCHLIST
     context = card.market_context or {}
     problems = []
+    if context.get("refresh_pending"):
+        problems.append("整卡刷新未完成，停在 " + str(context["refresh_pending"]))
     if context.get("refresh_failures"):
         problems.append("刷新失败，旧值待核 " + "、".join(context["refresh_failures"]))
     if card.market == "A":

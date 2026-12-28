@@ -54,6 +54,19 @@ def sw_members(indices, components, day):
     return mapping, counts
 
 
+def match_close(anchor, last, today):
+    """盘中现价和上一交易日的收盘不能混比。保留真实日线日期。"""
+    day = last["bargaindate"][:10]
+    if not recent(day) or last["swindexcode"] != anchor["swindexcode"]:
+        raise ValueError("申万日线过期或代码不一致")
+    close = float(last["closeindex"])
+    if math.isclose(float(anchor["l8"]), close, abs_tol=.01):
+        return day, "最新价"
+    if day < today.isoformat() and math.isclose(float(anchor["l3"]), close, abs_tol=.01):
+        return day, "昨收"
+    raise ValueError("申万日线与目录价格不一致")
+
+
 def sw_snapshot(level):
     url = SW + "current/?page=1&page_size=500&indextype=" + LEVEL[level]
     with public_page() as page:
@@ -73,28 +86,37 @@ def sw_snapshot(level):
         anchor = indices[0]
         code = anchor["swindexcode"]
         last = get(SW + f"trend/?swindexcode={code}&period=DAY")["data"][-1]
-        day = last["bargaindate"][:10]
-        if (not recent(day) or last["swindexcode"] != code
-                or not math.isclose(float(anchor["l8"]), float(last["closeindex"]), abs_tol=.01)):
-            raise ValueError("申万实时与日线日期或收盘不一致")
+        day, basis = match_close(anchor, last, date.today())
+        if basis == "昨收":
+            other = indices[1]
+            second = get(SW + f"trend/?swindexcode={other['swindexcode']}&period=DAY")["data"][-1]
+            if match_close(other, second, date.today()) != (day, basis):
+                raise ValueError("申万昨收交叉核对不一致")
         components = {}
-        for idx in indices:
-            key = idx["swindexcode"]
-            endpoint = SW + f"details/component_stocks/?swindexcode={key}&page=1&page_size=10000"
-            for attempt in range(2):
+        for start in range(0, len(indices), 4):
+            keys = [idx["swindexcode"] for idx in indices[start:start + 4]]
+            endpoints = [SW + f"details/component_stocks/?swindexcode={key}&page=1&page_size=10000"
+                         for key in keys]
+            batch = page.evaluate("""urls => Promise.all(urls.map(async url => {
+                try {
+                    const r = await fetch(url, {signal:AbortSignal.timeout(8000)});
+                    if (r.ok) return await r.json();
+                } catch {}
+                return null;
+            }))""", endpoints)
+            for key, endpoint, payload in zip(keys, endpoints, batch):
                 try:
-                    components[key] = get(endpoint)
-                    sw_rows(components[key])
-                    break
-                except Exception:
-                    if attempt:
-                        raise
+                    sw_rows(payload)
+                except (ValueError, TypeError, KeyError):
                     time.sleep(.5)
-            time.sleep(.15)
+                    payload = get(endpoint)
+                    sw_rows(payload)
+                components[key] = payload
+            time.sleep(.3)
     mapping, counts = sw_members(indices, components, date.today())
     if len(mapping) < 5000:
         raise ValueError("申万证券覆盖异常")
-    return dict(mapping=mapping, counts=counts, quote_day=day, anchor=code,
+    return dict(mapping=mapping, counts=counts, quote_day=day, anchor=code, basis=basis,
                 fetched=date.today().isoformat(), url=url)
 
 

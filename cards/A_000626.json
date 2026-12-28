@@ -199,11 +199,9 @@
       "资本轨迹与同业": "2026-12-28",
       "执行层（流动性/相对强度/RSI）": "2026-12-28",
       "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-28",
-      "行业共振": "2026-12-27"
-    },
-    "refresh_failures": {
       "行业共振": "2026-12-28"
-    }
+    },
+    "refresh_failures": {}
   },
   "financials": {
     "path": "已盈利",
@@ -759,10 +757,11 @@
     "note": "同行业只有 0 家发预告，说不清是共振还是特有",
     "source": "申万二级行业成分股 + 东方财富业绩预告",
     "coverage": {
-      "fetched": "2026-12-27",
+      "fetched": "2026-12-28",
       "quote_day": "2026-12-25",
       "anchor": "801012",
       "url": "https://www.swsresearch.com/institute-sw/api/index_publish/current/?page=1&page_size=500&indextype=二级行业",
+      "basis": "昨收",
       "indices": 124,
       "stocks": 5202,
       "pool": 95,

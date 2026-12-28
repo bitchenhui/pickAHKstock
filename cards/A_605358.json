@@ -203,13 +203,10 @@
       "资本轨迹与同业": "2026-12-28",
       "执行层（流动性/相对强度/RSI）": "2026-12-28",
       "输入补全（估值分位/股东增减持/量趋势/需求对照）": "2026-12-28",
-      "行业共振": "2026-12-27",
-      "盯的价格": "2026-12-27"
-    },
-    "refresh_failures": {
       "行业共振": "2026-12-28",
       "盯的价格": "2026-12-28"
-    }
+    },
+    "refresh_failures": {}
   },
   "financials": {
     "path": "已盈利",
@@ -824,10 +821,11 @@
     "note": "同行业 4/4 家同向，几乎一致，更像行业 beta 而不是公司特有",
     "source": "申万二级行业成分股 + 东方财富业绩预告",
     "coverage": {
-      "fetched": "2026-12-27",
+      "fetched": "2026-12-28",
       "quote_day": "2026-12-25",
       "anchor": "801012",
       "url": "https://www.swsresearch.com/institute-sw/api/index_publish/current/?page=1&page_size=500&indextype=二级行业",
+      "basis": "昨收",
       "indices": 124,
       "stocks": 5202,
       "pool": 95,
@@ -837,13 +835,13 @@
     "exclude_self": true
   },
   "commodities": {
-    "as_of": "2026-12-25",
+    "as_of": "2026-12-28",
     "source": "生意社商品现货与期货价格对比表 · 现货列（元/吨）",
     "items": {
       "SI": {
-        "day": "2026-12-25",
+        "day": "2026-12-28",
         "latest": 9490.0,
-        "chg_30d": -0.00524109014675056,
+        "chg_30d": -0.007322175732217606,
         "chg_30d_short": false,
         "chg_250d": -0.007322175732217606,
         "chg_250d_short": true,
@@ -851,18 +849,11 @@
         "high_250d": 9570.0,
         "position_250d": 0.0,
         "name": "工业硅（硅片上游）",
-        "url": "https://www.100ppi.com/sf/day-2026-12-25.html",
+        "url": "https://www.100ppi.com/sf/day-2026-12-28.html",
         "unit": "元/吨",
         "basis": "工业硅现期表现货列",
         "symbol": "SI",
         "series_tail": [
-          {
-            "symbol": "SI",
-            "day": "2026-12-14",
-            "price": 9530.0,
-            "raw": 9530.0,
-            "unit": "元/吨"
-          },
           {
             "symbol": "SI",
             "day": "2026-12-15",
@@ -925,13 +916,17 @@
             "price": 9490.0,
             "raw": 9490.0,
             "unit": "元/吨"
+          },
+          {
+            "symbol": "SI",
+            "day": "2026-12-28",
+            "price": 9490.0,
+            "raw": 9490.0,
+            "unit": "元/吨"
           }
         ]
       }
-    },
-    "failures": [
-      "SI RuntimeError"
-    ]
+    }
   },
   "execution": {
     "as_of": "2026-12-28",

@@ -183,6 +183,13 @@ def change(code: str, market: str = "A") -> dict:
             "rating_before": first.get("latest_rating"), "rating_after": last.get("latest_rating")}
 
 
+def _retry_source(func, code):
+    try:
+        return func(code)
+    except Exception:
+        return func(code)
+
+
 def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
     """取一家公司的分析师预期。取不到就返回空壳，并记下原因——「无人覆盖」是信息。"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -190,6 +197,8 @@ def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
     if cached_today(cache_file):
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if any("取不到" in note for note in data.get("notes", [])):
+                raise ValueError("部分失败不可复用")
             if not (data.get("eps_forecast") or data.get("ratings")):
                 raise ValueError("空结果不可复用")
             return Expectation(code=code, name=data.get("name", name), market=market,
@@ -203,7 +212,7 @@ def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
             pass
     expectation = Expectation(code=code, name=name, market=market)
     try:
-        expectation.eps_forecast = fetch_ths_eps_forecast(code)
+        expectation.eps_forecast = _retry_source(fetch_ths_eps_forecast, code) if market == "A" else fetch_ths_eps_forecast(code)
         expectation.source = "同花顺盈利预测 + 东方财富研报"
         if expectation.eps_forecast:
             expectation.notes.append(
@@ -212,7 +221,7 @@ def fetch(code: str, name: str = "", market: str = "A") -> Expectation:
         expectation.notes.append(f"同花顺盈利预测取不到：{type(exc).__name__}"
                                  "（该接口只覆盖 A 股，港股无此源）")
     try:
-        expectation.ratings = fetch_reports(code)
+        expectation.ratings = _retry_source(fetch_reports, code) if market == "A" else fetch_reports(code)
         expectation.report_count = len(expectation.ratings)
         if expectation.ratings:
             expectation.latest_rating = str(expectation.ratings[0].get("评级") or "")
