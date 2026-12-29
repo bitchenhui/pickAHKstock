@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from .actions import reviews
+from .publish import fingerprint
 from .tape import load, URL, symbol
 
 
@@ -26,7 +27,7 @@ def _row(item, directory, tape):
         price = ""
     if tape.get("price"):
         price, stamp, fetched = tape["price"], tape["stamp"], tape["fetched"]
-        quote = f"{price:g} {currency}"
+        quote = f"{price:g} {currency} · 快照"
         setup = tape["signal"] or ("接近 60 日线" if tape["near"] else "")
         alarm = tape["alarm"]
         gate = tape["gate"]
@@ -47,7 +48,7 @@ def _row(item, directory, tape):
       data-gate="{gate}" data-setup="{setup}" data-alarm="{alarm}" data-known="{int(bool(tape.get('price')))}" data-time="{escape(stamp)}" data-value="{price}">
       <div class="identity"><strong>{name}</strong><small>{escape(c.market)} · {escape(c.code)}</small></div>
       <div class="ticker-price">{escape(quote)}
-        <small>快照 {escape(stamp)}</small><small>刷新 {escape(fetched)}</small></div>
+        <small>报价 {escape(stamp)}</small><small>刷新 {escape(fetched)}</small></div>
       <div class="diagnosis">{metrics}<b>{label}</b> {escape(item.reason)}
         <small>{escape(item.next_step)}</small>
         <details><summary>条件与依据</summary>{info}
@@ -88,7 +89,7 @@ def dashboard(cards, directory, day):
     js = Path(__file__).with_name("dashboard.js").read_text(encoding="utf8")
     return f"""
     <style>{css}</style>
-    <section id="actions" data-date="{day[:10]}" data-context="{escape(context)}">
+    <section id="actions" data-cards="{fingerprint(cards)}" data-date="{day[:10]}" data-context="{escape(context)}">
       <header><h1>买卖与观察</h1><span>生成于 {day} 北京时间 · 非投资建议</span></header>
       <div class="choices">
         <button data-kind="buy">买入观察<strong>—</strong><small>等收盘确认</small></button>
@@ -110,7 +111,7 @@ def dashboard(cards, directory, day):
       </div>
       <noscript>脚本未启用，仅展示历史观察记录。请核对生成日期。</noscript>
       <div id="empty" hidden></div>
-      {rows}
+{rows}
       <button id="expand" hidden>查看更多</button>
     </section>
     <script>{js}</script>"""

@@ -763,9 +763,15 @@ def cmd_notebook(args: argparse.Namespace) -> int:
     if not cards:
         print("还没有卡片。")
         return 0
-    fragment = notebook_fragment(cards)
     default = _Path(__file__).resolve().parent.parent / "cards" / "notes" / "index.html"
     path = _Path(args.out) if args.out else default
+    from .publish import prepare, verify_page
+    publishing = os.environ.get("GITHUB_ACTIONS") == "true" and path == default
+    if publishing and not prepare(cards, path):
+        return 0
+    fragment = notebook_fragment(cards)
+    if publishing or (path == default and path.exists() and 'data-known="1"' in path.read_text()):
+        verify_page(fragment, cards)
     save_document(fragment, path, "小资金研究台 · 观察池信息流", dark=True)
     order = {"持仓研究": 0, "观察": 1, "降级": 2, "淘汰": 3}
     ranked = sorted(cards, key=lambda c: (order.get(c.status, 9), c.code))
