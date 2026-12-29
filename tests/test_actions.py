@@ -30,7 +30,7 @@ class ActionTests(unittest.TestCase):
         c.market_context["market_regime"]["state"] = "上行"
         self.assertTrue(passes_gate(c))
         self.assertFalse(reviews([c])[0].exit_action)
-        self.assertIn('data-kind="buy">买入策略<strong>未配置', notebook_fragment([c]))
+        self.assertIn('data-kind="buy">买入观察<strong>—', notebook_fragment([c]))
 
     def test_confirmed_exit(self):
         for status, action in (("降级", "减仓"), ("淘汰", "清仓")):
@@ -88,7 +88,7 @@ class ActionTests(unittest.TestCase):
         self.assertFalse(any(r.exit_action for r in reviews([a, b])))
 
     def test_empty_and_escape(self):
-        self.assertIn("继续观察<strong>0", notebook_fragment([]))
+        self.assertIn("继续等待<strong>0", notebook_fragment([]))
         c = example("降级")
         c.log[-1].event = "<script>bad()</script>"
         self.assertNotIn(c.log[-1].event, notebook_fragment([c]))

@@ -68,35 +68,50 @@
     const scoped = rows.filter(r => !only.checked || held.has(r.dataset.key));
     const sell = scoped.filter(r => usable(r) && r.dataset.exit);
     const pending = scoped.filter(r => r.dataset.pendingExit === '1' || (r.dataset.exit && !usable(r)));
-    const watch = scoped.filter(r => !sell.includes(r));
-    const risk = watch.filter(r => r.dataset.risk === '1');
+    const exits = scoped.filter(r => sell.includes(r) || pending.includes(r) || (usable(r) && r.dataset.alarm));
+    const buy = scoped.filter(r => !exits.includes(r) && usable(r) && r.dataset.setup);
+    const watch = scoped.filter(r => !exits.includes(r) && !buy.includes(r));
+    const risk = scoped.filter(r => r.dataset.risk === '1');
     const local = scoped.filter(r => prices.has(r.dataset.key));
     const hits = scoped.filter(r => personal(r, usable(r)));
-    const groups = {all: scoped, buy: [], sell: [...sell, ...pending], watch, risk, local};
+    const groups = {all: scoped, buy, sell: exits, watch, risk, local};
     const visible = groups[mode];
     for (const b of buttons) {
       const kind = b.dataset.kind;
       b.setAttribute('aria-pressed', String(mode === kind));
       if (kind === 'sell') {
-        b.querySelector('strong').textContent = sell.length || (pending.length ? '待核' : '—');
-        b.querySelector('small').textContent = pending.length ? '若持有 · 待核 ' + pending.length : '若持有 · 条件提示';
-      } else if (kind !== 'buy' && kind !== 'all') {
+        b.querySelector('strong').textContent = exits.length;
+        b.querySelector('small').textContent = sell.length ? '若持有 · 确认 ' + sell.length : '若持有 · 仅待核';
+      } else if (kind === 'buy') {
+        const near = buy.filter(r => r.dataset.setup === '接近 60 日线').length;
+        const fired = buy.filter(r => !r.dataset.gate && r.dataset.setup !== '接近 60 日线').length;
+        b.querySelector('strong').textContent = buy.length;
+        b.querySelector('small').textContent = '触发 ' + fired + ' · 接近 ' + near + (fired+near < buy.length ? ' · 含拦截' : '');
+      } else if (kind !== 'all') {
         b.querySelector('strong,em').textContent = groups[kind].length;
       }
+    }
+    if (!scoped.some(r => usable(r) && r.dataset.known === '1')) {
+      panel.querySelector('[data-kind=buy] strong').textContent = '—';
+      panel.querySelector('[data-kind=buy] small').textContent = '暂不可评估';
     }
     const empty = panel.querySelector('#empty');
     empty.hidden = visible.length > 0;
     empty.textContent = only.checked && !scoped.length ? '暂无持有标记。取消筛选后可在股票旁标记。'
-      : mode === 'buy' ? '尚未配置经验证的买入条件。趋势筛选缺完整日线，研究准入和 AI 观点不能触发买入。可在股票旁设置个人关注买价。'
+      : mode === 'buy' ? '当前无可确认的观察项。请核对行情时效、趋势和成交量。'
       : mode === 'sell' ? '没有可核验的退出变更。若持有，核对最新公告和失效条件。'
       : mode === 'local' ? '尚未设置提醒。返回全部，点股票旁的「设提醒」。'
       : '暂无符合条件的股票';
     const stale = scoped.filter(r => !usable(r)).length;
     const names = list => list.map(r => r.querySelector('strong').textContent.replace(' ↗','')).join('、');
     const alert = hits.length ? '个人到价 ' + names(hits) + '。' : '';
-    const priority = pending.length && ['all','risk','watch'].includes(mode)
+    const oldLines = exits.filter(r=>usable(r) && r.dataset.alarm === '旧线待核');
+    const priority = oldLines.length ? names(oldLines) + '昨收低于或触及旧线，先核对依据。'
+      : pending.length && ['all','risk'].includes(mode)
       ? '若持有，先查' + names(pending.slice(0,3)) + '的降级或淘汰依据。' : '';
     panel.querySelector('#notice').textContent = (old ? '已跨日或日期异常，清单失效，仅供观察。' : '')
+      + (buy.length ? names(buy) + '进入观察，量价不代表买入。' : '')
+      + (scoped.some(r=>r.dataset.known==='0') ? scoped.filter(r=>r.dataset.known==='0').length+' 只量价未知。' : '')
       + alert + (stale ? stale + ' 只行情过期或无效，暂停比价。' : '') + panel.dataset.context
       + (mode === 'sell' ? '降级对应减仓，淘汰对应清仓。须核实状态变更证据，待核不代表触发。'
         : priority);
@@ -110,7 +125,9 @@
       r.hidden = !visible.includes(r) || (!expanded && visible.indexOf(r) >= 5);
       r.querySelector('b').textContent = sell.includes(r) ? '若持有 · ' + r.dataset.exit
         : r.dataset.risk === '1' ? '风险待核' : '继续观察';
-      r.querySelector('.diagnosis small').hidden = !usable(r) && !!r.dataset.exit;
+      const levels = r.querySelector('.levels');
+      if (levels) levels.hidden = !usable(r);
+      r.querySelector('.diagnosis > small').hidden = !usable(r) && !!r.dataset.exit;
     });
   }
   rows.forEach(r => {

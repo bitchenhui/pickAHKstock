@@ -95,6 +95,17 @@ def _atr(bars: list[Bar]) -> float:
     return mean(ranges)
 
 
+def price_pattern(close, ma20, ma60, prior_high, ratio, atr_pct):
+    """纯量价形态，独立于快照准入和账户限制，历史回放同用。"""
+    if not 0 < atr_pct <= 0.08 or close <= ma60 or ma20 <= ma60:
+        return None
+    if close > prior_high and ratio >= 1.2 and close / ma20 <= 1.12:
+        return "放量突破"
+    if ma20 <= close <= ma20 * 1.06 and ratio <= 1.1:
+        return "趋势回踩"
+    return None
+
+
 def analyze(q: Quote, bars: list[Bar], profile: Profile) -> Candidate | None:
     if not eligible_quote(q):
         return None
@@ -120,16 +131,10 @@ def analyze(q: Quote, bars: list[Bar], profile: Profile) -> Candidate | None:
     ratio = last.volume / avg_vol
     atr = _atr(ordered)
     atr_pct = atr / last.close
-    if not 0 < atr_pct <= 0.08 or last.close <= ma60 or ma20 <= ma60:
+    signal = price_pattern(last.close, ma20, ma60, prior_high, ratio, atr_pct)
+    if not signal:
         return None
-    if last.close > prior_high and ratio >= 1.2 and last.close / ma20 <= 1.12:
-        signal = "放量突破"
-        signal_points = 45
-    elif ma20 <= last.close <= ma20 * 1.06 and ratio <= 1.1:
-        signal = "趋势回踩"
-        signal_points = 37
-    else:
-        return None
+    signal_points = 45 if signal == "放量突破" else 37
     # This is a reference for a later review, not a guaranteed executable stop.
     stop = last.close - 2 * atr
     if stop <= 0:

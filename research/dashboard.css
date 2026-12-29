@@ -75,3 +75,10 @@
   #actions .fields label {flex-basis:100%;display:flex;align-items:center;justify-content:space-between}
   #actions .fields input {width:60%;margin:0}
 }
+#actions .method {margin-top:8px}
+#actions .levels strong {color:#ffc977}
+#actions .levels small {color:#e4dee1;font-variant-numeric:tabular-nums}
+#actions .levels {margin-bottom:6px}
+#actions .diagnosis {font-size:13px}
+#actions article {grid-template-columns:13% 20% 1fr auto}
+@media(max-width:850px){#actions article {grid-template-columns:1fr auto}}

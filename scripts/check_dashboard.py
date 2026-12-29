@@ -27,7 +27,8 @@ def check(browser, folder):
         panel = page.locator("#actions")
         rows = panel.locator("article:visible")
         panel.locator('[data-kind="buy"]').click()
-        assert rows.count() == 0 and panel.locator("#empty").is_visible()
+        count = panel.locator('[data-kind="buy"] strong').inner_text()
+        assert rows.count() == min(5, int(count) if count.isdigit() else 0)
         panel.locator('[data-kind="all"]').click()
         if panel.locator("#expand").is_visible():
             panel.locator("#expand").click()
@@ -78,7 +79,7 @@ def check(browser, folder):
         assert "高于" in row.inner_text()
         set_prices("12.5", "14", "11")
         assert "快照已到价" in line.inner_text() and "未持有" in line.inner_text()
-        assert "风险待核" in row.inner_text() and "未配置" in page.inner_text('[data-kind=buy]')
+        assert "风险待核" in row.inner_text() and "暂不可评估" in page.inner_text('[data-kind=buy]')
         row.locator(".mark").click()
         assert "还需涨 1.5 " + currency in line.inner_text()
         set_prices("12", "12.5", "11")
@@ -104,7 +105,8 @@ def check(browser, folder):
     for offset, count in ((-1, "1"), (0, "待核")):
         page.evaluate("""ms => {Date.now=()=>ms;window.dispatchEvent(new Event('pageshow'))}""",
                       int(tomorrow.timestamp() + offset) * 1000)
-        assert page.inner_text('[data-kind="sell"] strong') == count
+        assert page.inner_text('[data-kind="sell"] strong') == "1"
+        assert ("清仓" in page.inner_text("#actions article")) == (offset < 0)
     assert "跨日" in page.inner_text("#notice")
     assert not page.locator("[data-same-day]:visible").count()
     assert "清仓" not in page.inner_text("#actions article")
