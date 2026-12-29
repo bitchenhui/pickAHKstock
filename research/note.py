@@ -15,6 +15,7 @@ import html
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
+from .dashboard import dashboard
 from .governance import governance_detail
 from .llm import DEBATE_MAX_AGE_DAYS
 from .shortlist import passes_gate
@@ -474,8 +475,8 @@ def _expiry(card):
         return ""
 
 
-def _snapshot(cards):
-    stamp = datetime.now(timezone(timedelta(hours=8)))
+def _snapshot(cards, stamp=None):
+    stamp = stamp or datetime.now(timezone(timedelta(hours=8)))
     rows = []
     for c in cards:
         if c.status in ("降级", "淘汰"):
@@ -1014,7 +1015,7 @@ def _desk_view(summaries: list[dict], regime_parts: list[str], ranked_count: int
         context = card.market_context or {}
         quote = []
         if context.get("price"):
-            quote.append(f"现价 {context['price']}")
+            quote.append(f"快照价 {context['price']}")
         if context.get("market_cap"):
             quote.append(f"市值 {context['market_cap'] / 1e8:.0f}亿")
         tag = ""
@@ -1205,9 +1206,10 @@ def notebook_fragment(cards: list[Card]) -> str:
                 break
     regime_state = " ｜ ".join(regime_parts)
     summaries = [_card_summary(card) for card in ranked]
+    stamp = datetime.now(timezone(timedelta(hours=8)))
 
     return (f'<div id="xhs-root" data-view="desk"><style>{_CSS}</style>'
-            f'{_snapshot(ranked)}'
+            f'{_snapshot(ranked, stamp)}'
             f'<div class="nb-head"><div class="title">小资金研究台</div>'
             f'<div class="sub">在册 {len(ranked)} 张 · 活跃 {len(active)} 张 · '
             f'{_esc(regime_state)}</div></div>'
@@ -1219,6 +1221,7 @@ def notebook_fragment(cards: list[Card]) -> str:
             "</div>"
             '<button type="button" class="export" data-export-xhs>导出小红书笔记 HTML</button>'
             "</div>"
+            f'{dashboard(ranked, NOTE_DIR, stamp.strftime("%Y-%m-%d %H:%M"))}'
             f'<div class="view-desk">{_desk_view(summaries, regime_parts, len(ranked), len(active))}</div>'
             f'<div class="view-xhs">{_xhs_feed(summaries)}</div>'
             f'<p class="legal">研究工具输出，非投资建议 · 数据：巨潮/同花顺/东财 · '

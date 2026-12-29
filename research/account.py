@@ -193,6 +193,9 @@ def stop_of(card: Card) -> float | None:
     return float(value) if isinstance(value, (int, float)) and value > 0 else None
 
 
+EXIT_ACTIONS = {"降级": "减仓", "淘汰": "清仓"}
+
+
 def plan_for(card: Card, account: Account) -> Plan:
     """对一张卡片给出账户级动作。判断链：研究状态 → 账户状态 → 仓位约束。"""
     plan = Plan(code=card.code, name=card.name, action="仅观察")
@@ -202,8 +205,8 @@ def plan_for(card: Card, account: Account) -> Plan:
 
     # 0) 已持仓的卡片状态变化：研究结论被推翻时，账户要给出减仓动作
     holding = account.holding_in(card.market, card.code)
-    if holding and card.status in ("降级", "淘汰"):
-        plan.action = "清仓" if card.status == "淘汰" else "减仓"
+    if holding and card.status in EXIT_ACTIONS:
+        plan.action = EXIT_ACTIONS[card.status]
         plan.reasons.append(
             f"已持有 {holding.shares} 股，但卡片状态已变为「{card.status}」，"
             f"按研究结论应减仓或清仓（{card.log[-1].event if card.log else '状态变更'}）")

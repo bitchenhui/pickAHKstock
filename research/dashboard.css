@@ -1,0 +1,54 @@
+#xhs-root[data-view=desk] {display:flex;flex-direction:column}
+#xhs-root[data-view=desk] .nb-head,#xhs-root[data-view=desk] .nb-stats {display:none}
+#xhs-root[data-view=desk] .toolbar {order:-2;justify-content:space-between;padding:0 0 10px}
+#xhs-root[data-view=desk] .toolbar:before {content:"A/H   小资金研究台";font-size:17px;font-weight:700;margin-right:auto;letter-spacing:1px}
+#xhs-root[data-view=desk] .snapshot {margin-top:16px}
+#actions {order:-1;background:#171416;border:1px solid #392e32;border-radius:20px;padding:20px 26px;overflow-wrap:anywhere;color:#f6f4f4;font-size:14px}
+#xhs-root[data-view=xhs] #actions,#actions [hidden] {display:none}
+#actions header,#actions .filters {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#actions h1 {font-size:24px;margin:0 auto 0 0}
+#actions span,#actions small {display:block;color:#bfb7ba;font-size:13px}
+#actions button {font:inherit;color:inherit;background:#241f21;border:1px solid #44383d;border-radius:9px;padding:7px 12px;cursor:pointer}
+#actions button:hover,#actions button[aria-pressed=true] {background:#39282b;border-color:#f18e87;color:#ffb6af}
+#actions .choices {display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
+#actions .choices button {text-align:left;font-weight:600;font-size:16px;padding:14px 20px;border-radius:14px}
+#actions .choices strong {float:right;font-size:34px;line-height:1.3;font-variant-numeric:tabular-nums}
+#actions .choices small {font-weight:400}
+#notice {color:#ffcf91;background:#30241b;border-radius:8px;padding:10px 14px}
+#actions .filters {margin:18px 0 12px}
+#actions em {font-style:normal}
+#actions label {cursor:pointer}
+#actions input {accent-color:#b54e50;vertical-align:middle;width:17px;height:17px;margin-right:6px}
+#privacy {margin-left:auto}
+#actions article {display:grid;grid-template-columns:15% 23% 1fr auto;align-items:start;gap:10px;padding:17px 0;border-top:1px solid #393136}
+#actions a {color:#faf5f5;text-decoration:none;font-size:17px}
+#actions a:hover {text-decoration:underline}
+#actions .ticker-price {font-variant-numeric:tabular-nums}
+#actions b {color:#b6cafa;margin-right:6px}
+#actions [data-risk="1"] b {color:#ffc17b}
+#actions summary {color:#b5c8e6;cursor:pointer;font-size:13px;margin-top:3px}
+#actions details p {color:#d8d0d3;background:#251f22;padding:10px;border-radius:8px}
+#actions .mark {font-size:13px}
+#expand {width:100%}
+#empty {padding:20px;text-align:center;color:#e6dcdf}
+@media(max-width:850px) {
+  #xhs-root[data-view=desk] .toolbar:before {display:none}
+  #xhs-root[data-view=desk] .toolbar button {padding:7px 9px;font-size:12px}
+  #actions {padding:14px 12px;border-radius:14px}
+  #actions h1 {font-size:21px}
+  #actions header {gap:2px}
+  #actions span,#actions small {font-size:12px}
+  #actions .choices {gap:5px;margin:12px 0}
+  #actions .choices button {padding:10px 2px;font-size:13px;text-align:center}
+  #actions .choices strong {float:none;display:block;font-size:27px}
+  #actions .filters {gap:7px;margin:13px 0}
+  #actions button {padding:7px 9px}
+  #actions article {grid-template-columns:1fr auto;gap:6px;padding:14px 0}
+  #actions .mark {grid-area:1/2/3/3;align-self:center}
+  #actions .identity small {display:inline;margin-left:8px}
+  #actions .ticker-price {font-size:13px}
+  #actions .diagnosis {grid-column:1/-1}
+  #actions .diagnosis small {font-size:13px;margin-top:4px}
+  #privacy {width:100%}
+  #notice {padding:8px 10px;font-size:13px}
+}
