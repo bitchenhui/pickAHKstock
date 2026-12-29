@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import unittest
 
 from research.actions import reviews
@@ -11,6 +11,7 @@ import test_note
 def example(status):
     c = test_note.RenderTests()._full_card()
     day = date.today().isoformat()
+    c.market_context["as_of"] = day + " 00:00:00"
     c.market_context["price"] = 12.5
     c.market_context["refreshed"]["行情快照"] = day
     c.status = status
@@ -29,7 +30,7 @@ class ActionTests(unittest.TestCase):
         c.market_context["market_regime"]["state"] = "上行"
         self.assertTrue(passes_gate(c))
         self.assertFalse(reviews([c])[0].exit_action)
-        self.assertIn('data-kind="buy">买入候选<strong>0', notebook_fragment([c]))
+        self.assertIn('data-kind="buy">买入策略<strong>未配置', notebook_fragment([c]))
 
     def test_confirmed_exit(self):
         for status, action in (("降级", "减仓"), ("淘汰", "清仓")):
@@ -38,6 +39,31 @@ class ActionTests(unittest.TestCase):
             self.assertIn(f'data-exit="{action}"', notebook_fragment([c]))
             c.log[-1].at = "2000-01-01"
             self.assertFalse(reviews([c])[0].exit_action)
+
+    def test_exit_citation_with_unexpired_disclosure(self):
+        c = example("降级")
+        c.log[-1].event = "年报确认盈利不达标 失效依据[E1]"
+        c.evidence[0].observed = c.evidence[0].published = (date.today() - timedelta(days=3)).isoformat()
+        c.log[-1].at = (date.today() - timedelta(days=2)).isoformat()
+        c.evidence[0].next_check = date.today().isoformat()
+        self.assertEqual(reviews([c])[0].exit_action, "减仓")
+        c.log[-1].event = "另见 [E1]"
+        self.assertFalse(reviews([c])[0].exit_action)
+        c.log[-1].event = "年报确认盈利不达标 失效依据[E2]"
+        self.assertFalse(reviews([c])[0].exit_action)
+        c.log[-1].event = "年报确认盈利不达标 失效依据[E1]"
+        c.evidence[0].next_check = (date.today() - timedelta(days=1)).isoformat()
+        self.assertFalse(reviews([c])[0].exit_action)
+
+    def test_quote_needs_actual_time_and_success(self):
+        c = example("观察")
+        self.assertTrue(reviews([c])[0].usable)
+        for value in ("", date.today().isoformat(), date.today().isoformat()+" 25:00:00"):
+            c.market_context["as_of"] = value
+            self.assertFalse(reviews([c])[0].usable)
+        c = example("观察")
+        c.market_context["refresh_failures"] = {"行情快照":"失败"}
+        self.assertFalse(reviews([c])[0].usable)
 
     def test_counterexamples(self):
         for change in (

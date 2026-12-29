@@ -33,16 +33,63 @@ def check(browser, folder):
             panel.locator("#expand").click()
         assert rows.count() == len(cards)
         rows.first.locator(".mark").click()
+        rows.first.locator(".edit").click()
+        rows.first.locator('[data-price="buy"]').fill("12345.6789")
+        rows.first.locator(".save").click()
         page.reload()
-        panel.locator("input").check()
+        panel.locator("#held-only").check()
         assert rows.count() == 1
+        assert "12345.6789" in rows.first.inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         with page.expect_download() as export:
             page.locator("[data-export-xhs]").click()
         doc = export.value.path().read_text()
         assert "data-clock" in doc and "localStorage" not in doc and "data-key=" not in doc
+        assert "12345.6789" not in doc and "pickAHKstock.prices" not in doc
+        rows.first.locator(".edit").click()
+        rows.first.locator(".clear").click()
+        assert rows.first.locator(".personal").is_hidden()
         rows.first.locator(".mark").click()
         assert rows.count() == 0
         assert not errors, errors
+        page.close()
+
+    # 同一合成股测试买价、止盈、止损，风险冲突不改变个人价格比较。
+    for market, currency in (("A", "CNY"), ("HK", "HKD")):
+        c = example("观察")
+        c.market, c.code = market, "600001" if market == "A" else "00001"
+        c.debate["verdict"] = "证据冲突"
+        save_document(notebook_fragment([c]), path, "假设示例", dark=True)
+        page = browser.new_page(viewport={"width": 320, "height": 844})
+        errors = []
+        page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") else None)
+        page.goto(path.as_uri())
+        row = page.locator("#actions article")
+        def set_prices(buy, take, stop):
+            if row.locator(".editor").is_hidden():
+                row.locator(".edit").click()
+            for kind, value in zip(("buy", "take", "stop"), (buy, take, stop)):
+                row.locator(f'[data-price="{kind}"]').fill(value)
+            row.locator(".save").click()
+        line = row.locator(".personal")
+        set_prices("-1", "11", "15")
+        assert "正数" in row.inner_text()
+        set_prices("12.5", "11", "15")
+        assert "高于" in row.inner_text()
+        set_prices("12.5", "14", "11")
+        assert "快照已到价" in line.inner_text() and "未持有" in line.inner_text()
+        assert "风险待核" in row.inner_text() and "未配置" in page.inner_text('[data-kind=buy]')
+        row.locator(".mark").click()
+        assert "还需涨 1.5 " + currency in line.inner_text()
+        set_prices("12", "12.5", "11")
+        assert "还需跌 0.5 " + currency in line.inner_text()
+        assert f"止盈 12.5 {currency} · 快照已到价" in line.inner_text()
+        set_prices("", "15", "12.5")
+        assert f"止损 12.5 {currency} · 快照已到价" in line.inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.evaluate("Date.now=()=>0;window.dispatchEvent(new Event('pageshow'))")
+        assert "已到价" not in line.inner_text() and "暂停" in line.inner_text()
+        assert not errors
         page.close()
 
     c = example("淘汰")
@@ -54,7 +101,7 @@ def check(browser, folder):
     assert "临时" in page.inner_text("#privacy")
     now = datetime.now(timezone(timedelta(hours=8)))
     tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    for offset, count in ((-1, "1"), (0, "0")):
+    for offset, count in ((-1, "1"), (0, "待核")):
         page.evaluate("""ms => {Date.now=()=>ms;window.dispatchEvent(new Event('pageshow'))}""",
                       int(tomorrow.timestamp() + offset) * 1000)
         assert page.inner_text('[data-kind="sell"] strong') == count
